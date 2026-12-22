@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
@@ -12,18 +13,13 @@ export function verifyPassword(password, hash) {
   return timingSafeEqual(Buffer.from(key, 'hex'), scryptSync(password, salt, 64));
 }
 const sqlJson = value => JSON.stringify(value ?? {});
-async function insertRows(connection, table, columns, rows) {
-  if (!rows.length) return;
-  const rowPlaceholders = `(${columns.map(() => '?').join(',')})`;
-  const placeholders = rows.map(() => rowPlaceholders).join(',');
-  const names = columns.map(column => `\`${column}\``).join(',');
-  await connection.query(`INSERT INTO \`${table}\` (${names}) VALUES ${placeholders}`, rows.flat());
-}
-async function syncRelationalTables(connection, state) {
-  for (const table of ['payment_attempts','money_donation_drafts','money_donations','product_donation_photos','product_donations','product_needs','campaign_products','user_favorites','campaigns','organizations','users','admin_users','moderation_reports','admin_history']) {
-    await connection.query(`DELETE FROM \`${table}\``);
+function relationalRows(state) {
+  const tables = new Map();
+  function add(table, columns, rows) {
+    const size = columns[0] === 'id' ? 1 : 2;
+    const key = row => JSON.stringify(row.slice(0, size));
+    tables.set(table, { columns, size, rows: new Map(rows.map(row => [key(row), row])) });
   }
-
   const users = state.users || [];
   const organizations = state.organizations || [];
   const campaigns = [
@@ -35,27 +31,92 @@ async function syncRelationalTables(connection, state) {
   const campaignIds = new Set(campaigns.map(campaign => campaign.id));
   const organizationByName = name => organizations.find(organization => organization.name === name)?.id || null;
 
-  await insertRows(connection, 'users', ['id','email','name','first_name','last_name','phone','role','role_label','password_hash','status','data'], users.map(user => [user.id,user.email,user.name,user.firstName ?? null,user.lastName ?? null,user.phone ?? null,user.role,user.roleLabel ?? null,user.passwordHash,user.status || 'Activo',sqlJson(user)]));
-  await insertRows(connection, 'organizations', ['id','account_id','name','category','location','email','phone','representative','status','data'], organizations.map(organization => [organization.id,userIds.has(organization.accountId) ? organization.accountId : null,organization.name,organization.category ?? null,organization.location ?? null,organization.email ?? null,organization.phone ?? null,organization.representative ?? null,organization.status || 'Pendiente de verificación',sqlJson(organization)]));
-  await insertRows(connection, 'campaigns', ['id','source','organization_id','title','category','type','status','goal','raised','start_date','end_date','data'], campaigns.filter(campaign => organizationIds.has(campaign.organizationId)).map(campaign => [campaign.id,campaign.source,campaign.organizationId,campaign.title,campaign.category ?? null,campaign.type ?? null,campaign.status || 'Borrador',Number(campaign.goal || 0),Number(campaign.raised || 0),campaign.startDate || campaign.publishedAt || null,campaign.endDate || null,sqlJson(campaign)]));
-  await insertRows(connection, 'campaign_products', ['campaign_id','product_id','name','category','required_quantity','received_quantity','data'], (state.ngoCampaigns || []).flatMap(campaign => (campaign.products || []).map(product => [campaign.id,product.id,product.name,product.category ?? null,Number(product.required || 0),Number(product.received || 0),sqlJson(product)])));
-  await insertRows(connection, 'product_needs', ['id','organization_id','name','category','requested_quantity','received_quantity','urgency','data'], (state.productNeeds || []).filter(need => organizationIds.has(need.organizationId)).map(need => [need.id,need.organizationId,need.name,need.category ?? null,Number(need.requested || 0),Number(need.received || 0),need.urgency ?? null,sqlJson(need)]));
+  add('users', ['id','email','name','first_name','last_name','phone','role','role_label','password_hash','status','data'], users.map(user => [user.id,user.email,user.name,user.firstName ?? null,user.lastName ?? null,user.phone ?? null,user.role,user.roleLabel ?? null,user.passwordHash,user.status || 'Activo',sqlJson(user)]));
+  add('organizations', ['id','account_id','name','category','location','email','phone','representative','status','data'], organizations.map(organization => [organization.id,userIds.has(organization.accountId) ? organization.accountId : null,organization.name,organization.category ?? null,organization.location ?? null,organization.email ?? null,organization.phone ?? null,organization.representative ?? null,organization.status || 'Pendiente de verificación',sqlJson(organization)]));
+  add('campaigns', ['id','source','organization_id','title','category','type','status','goal','raised','start_date','end_date','data'], campaigns.filter(campaign => organizationIds.has(campaign.organizationId)).map(campaign => [campaign.id,campaign.source,campaign.organizationId,campaign.title,campaign.category ?? null,campaign.type ?? null,campaign.status || 'Borrador',Number(campaign.goal || 0),Number(campaign.raised || 0),campaign.startDate || campaign.publishedAt || null,campaign.endDate || null,sqlJson(campaign)]));
+  add('campaign_products', ['campaign_id','product_id','name','category','required_quantity','received_quantity','data'], (state.ngoCampaigns || []).flatMap(campaign => (campaign.products || []).map(product => [campaign.id,product.id,product.name,product.category ?? null,Number(product.required || 0),Number(product.received || 0),sqlJson(product)])));
+  add('product_needs', ['id','organization_id','name','category','requested_quantity','received_quantity','urgency','data'], (state.productNeeds || []).filter(need => organizationIds.has(need.organizationId)).map(need => [need.id,need.organizationId,need.name,need.category ?? null,Number(need.requested || 0),Number(need.received || 0),need.urgency ?? null,sqlJson(need)]));
 
   const productDonations = (state.productDonations || []).filter(donation => organizationIds.has(donation.organizationId));
-  await insertRows(connection, 'product_donations', ['id','donor_id','organization_id','product_name','quantity','status','created_at_label','data'], productDonations.map(donation => [donation.id,userIds.has(donation.donorId) ? donation.donorId : null,donation.organizationId,donation.productName || donation.name,Number(donation.quantity || donation.offeredQuantity || 0),donation.status || 'Pendiente de coordinación',donation.createdAt || donation.date || null,sqlJson(donation)]));
-  await insertRows(connection, 'product_donation_photos', ['donation_id','position','photo_name'], productDonations.flatMap(donation => (donation.photoNames || []).map((name,index) => [donation.id,index + 1,name])));
+  add('product_donations', ['id','donor_id','organization_id','product_name','quantity','status','created_at_label','data'], productDonations.map(donation => [donation.id,userIds.has(donation.donorId) ? donation.donorId : null,donation.organizationId,donation.productName || donation.name,Number(donation.quantity || donation.offeredQuantity || 0),donation.status || 'Pendiente de coordinación',donation.createdAt || donation.date || null,sqlJson(donation)]));
+  add('product_donation_photos', ['donation_id','position','photo_name'], productDonations.flatMap(donation => (donation.photoNames || []).map((name,index) => [donation.id,index + 1,name])));
 
   const moneyDonations = state.moneyDonations || [];
-  await insertRows(connection, 'money_donations', ['id','donor_id','organization_id','campaign_id','amount','status','date_label','data'], moneyDonations.map(donation => [donation.id,userIds.has(donation.donorId) ? donation.donorId : null,organizationIds.has(donation.organizationId) ? donation.organizationId : organizationByName(donation.organization),campaignIds.has(donation.campaignId) ? donation.campaignId : null,Number(donation.amount || 0),donation.status || 'Confirmada',donation.date || null,sqlJson(donation)]));
+  add('money_donations', ['id','donor_id','organization_id','campaign_id','amount','status','date_label','data'], moneyDonations.map(donation => [donation.id,userIds.has(donation.donorId) ? donation.donorId : null,organizationIds.has(donation.organizationId) ? donation.organizationId : organizationByName(donation.organization),campaignIds.has(donation.campaignId) ? donation.campaignId : null,Number(donation.amount || 0),donation.status || 'Confirmada',donation.date || null,sqlJson(donation)]));
   const drafts = (state.drafts || []).filter(draft => userIds.has(draft.donorId) && campaignIds.has(draft.campaignId));
-  await insertRows(connection, 'money_donation_drafts', ['id','donor_id','campaign_id','amount','frequency','data'], drafts.map(draft => [draft.draftId,draft.donorId,draft.campaignId,Number(draft.amount || 0),draft.frequency || 'Donación única',sqlJson(draft)]));
+  add('money_donation_drafts', ['id','donor_id','campaign_id','amount','frequency','data'], drafts.map(draft => [draft.draftId,draft.donorId,draft.campaignId,Number(draft.amount || 0),draft.frequency || 'Donación única',sqlJson(draft)]));
   const draftIds = new Set(drafts.map(draft => draft.draftId));
-  await insertRows(connection, 'payment_attempts', ['id','draft_id','donor_id','result','status','data'], (state.attempts || []).filter(attempt => draftIds.has(attempt.draftId) && userIds.has(attempt.donorId)).map(attempt => [attempt.id,attempt.draftId,attempt.donorId,attempt.result,attempt.status ?? null,sqlJson(attempt)]));
-  await insertRows(connection, 'user_favorites', ['user_id','campaign_id'], Object.entries(state.favorites || {}).flatMap(([userId,ids]) => (ids || []).filter(campaignId => userIds.has(userId) && campaignIds.has(campaignId)).map(campaignId => [userId,campaignId])));
-  await insertRows(connection, 'admin_users', ['id','name','email','role','status','data'], (state.adminUsers || []).map(user => [user.id,user.name,user.email,user.role,user.status || 'Activo',sqlJson(user)]));
-  await insertRows(connection, 'moderation_reports', ['id','type','target','status','date_label','data'], (state.reports || []).map(report => [report.id,report.type,report.target,report.status,report.date || null,sqlJson(report)]));
-  await insertRows(connection, 'admin_history', ['id','actor','action','target','date_label','data'], (state.history || []).map(entry => [entry.id,entry.actor ?? null,entry.action ?? null,entry.target ?? null,entry.date ?? null,sqlJson(entry)]));
+  add('payment_attempts', ['id','draft_id','donor_id','result','status','data'], (state.attempts || []).filter(attempt => draftIds.has(attempt.draftId) && userIds.has(attempt.donorId)).map(attempt => [attempt.id,attempt.draftId,attempt.donorId,attempt.result,attempt.status ?? null,sqlJson(attempt)]));
+  add('user_favorites', ['user_id','campaign_id'], Object.entries(state.favorites || {}).flatMap(([userId,ids]) => (ids || []).filter(campaignId => userIds.has(userId) && campaignIds.has(campaignId)).map(campaignId => [userId,campaignId])));
+  add('admin_users', ['id','name','email','role','status','data'], (state.adminUsers || []).map(user => [user.id,user.name,user.email,user.role,user.status || 'Activo',sqlJson(user)]));
+  add('moderation_reports', ['id','type','target','status','date_label','data'], (state.reports || []).map(report => [report.id,report.type,report.target,report.status,report.date || null,sqlJson(report)]));
+  add('admin_history', ['id','actor','action','target','date_label','data'], (state.history || []).map(entry => [entry.id,entry.actor ?? null,entry.action ?? null,entry.target ?? null,entry.date ?? null,sqlJson(entry)]));
+  return tables;
 }
+
+// Las claves primarias ocupan las primeras columnas de cada proyección.
+async function syncRelationalTables(connection, previous, next) {
+  const before = relationalRows(previous);
+  const after = relationalRows(next);
+  const assignment = column => `\`${column}\` = ?`;
+  // Primero se eliminan las referencias hijas, solo para bajas explícitas.
+  for (const [table, { columns, size, rows }] of [...before].reverse()) {
+    const where = columns.slice(0, size).map(assignment).join(' AND ');
+    for (const [key, row] of rows) {
+      if (!after.get(table).rows.has(key)) {
+        await connection.execute(`DELETE FROM \`${table}\` WHERE ${where}`, row.slice(0, size));
+      }
+    }
+  }
+  for (const [table, { columns, size, rows }] of after) {
+    const where = columns.slice(0, size).map(assignment).join(' AND ');
+    for (const [key, row] of rows) {
+      const old = before.get(table).rows.get(key);
+      if (!old) {
+        const names = columns.map(name => `\`${name}\``).join(',');
+        await connection.execute(`INSERT INTO \`${table}\` (${names}) VALUES (${columns.map(() => '?').join(',')})`, row);
+        continue;
+      }
+      const changed = columns.flatMap((_, i) => row[i] !== old[i] ? [i] : []);
+      if (!changed.length) continue;
+      const set = changed.map(i => assignment(columns[i])).join(', ');
+      const values = changed.map(i => row[i]).concat(row.slice(0, size));
+      await connection.execute(`UPDATE \`${table}\` SET ${set} WHERE ${where}`, values);
+    }
+  }
+}
+
+const parseData = data => typeof data === 'string' ? JSON.parse(data) : data;
+async function loadRelationalTables(connection) {
+  const query = async sql => (await connection.query(sql))[0];
+  const state = { campaigns: [], ngoCampaigns: [], favorites: {} };
+  const collections = {
+    users: 'users', organizations: 'organizations', productNeeds: 'product_needs',
+    productDonations: 'product_donations', moneyDonations: 'money_donations',
+    drafts: 'money_donation_drafts', attempts: 'payment_attempts',
+    adminUsers: 'admin_users', reports: 'moderation_reports', history: 'admin_history',
+  };
+  for (const [name, table] of Object.entries(collections)) {
+    const rows = await query(`SELECT data FROM \`${table}\``);
+    state[name] = rows.map(row => parseData(row.data));
+  }
+  for (const { source, data } of await query('SELECT source, data FROM campaigns')) {
+    (source === 'ngo' ? state.ngoCampaigns : state.campaigns).push(parseData(data));
+  }
+  const products = Map.groupBy(await query('SELECT campaign_id, data FROM campaign_products'), row => row.campaign_id);
+  for (const campaign of state.ngoCampaigns) {
+    campaign.products = (products.get(campaign.id) || []).map(row => parseData(row.data));
+  }
+  const photos = Map.groupBy(await query('SELECT donation_id, photo_name FROM product_donation_photos ORDER BY position'), row => row.donation_id);
+  for (const donation of state.productDonations) {
+    donation.photoNames = (photos.get(donation.id) || []).map(row => row.photo_name);
+  }
+  for (const { user_id, campaign_id } of await query('SELECT user_id, campaign_id FROM user_favorites')) {
+    (state.favorites[user_id] ??= []).push(campaign_id);
+  }
+  return state;
+}
+
 export function seed() {
   const s = structuredClone(snapshot);
   const organizations = s.admin.demoOrganizations;
@@ -89,30 +150,35 @@ export function createStore(file = resolve('data/db.json')) {
   };
 }
 
-export function createMysqlStore({ file = resolve(process.env.DATA_FILE || 'data/db.json'), host = process.env.DB_HOST || '127.0.0.1', port = Number(process.env.DB_PORT || 3306), user = process.env.DB_USER || 'root', password = process.env.DB_PASSWORD || '', database = process.env.DB_NAME || 'alma_colectiva' } = {}) {
-  const pool = createPool({ host, port, user, password, database, waitForConnections: true, connectionLimit: 5, queueLimit: 0, charset: 'utf8mb4' });
+export function mysqlOptions(env = process.env) {
+  const enabled = (env.DB_SSL ?? 'false').trim().toLowerCase();
+  if (!['true', 'false'].includes(enabled)) throw new Error('DB_SSL debe ser true o false.');
+  const options = {
+    host: env.DB_HOST || '127.0.0.1', port: Number(env.DB_PORT || 3306),
+    user: env.DB_USER || 'root', password: env.DB_PASSWORD || '',
+    database: env.DB_NAME || 'alma_colectiva',
+  };
+  if (enabled === 'true') {
+    const path = env.DB_SSL_CA || 'isrgrootx1.pem';
+    options.ssl = {
+      ca: readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '..', path)),
+      rejectUnauthorized: true, verifyIdentity: true,
+    };
+  }
+  return options;
+}
+
+export function createMysqlStore(options = {}) {
+  const pool = createPool({ ...mysqlOptions(), ...options, connectionLimit: 5, charset: 'utf8mb4' });
   let db;
   let writes = Promise.resolve();
+  const selectState = 'SELECT state_data FROM app_runtime_state WHERE state_id = 1';
   const ready = (async () => {
-    await pool.query(`CREATE TABLE IF NOT EXISTS app_runtime_state (
-      state_id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
-      state_data JSON NOT NULL,
-      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB`);
-    await pool.query('ALTER TABLE product_donations MODIFY COLUMN donor_id VARCHAR(100) NULL');
-    await pool.query('ALTER TABLE money_donations MODIFY COLUMN donor_id VARCHAR(100) NULL');
-    const [rows] = await pool.execute('SELECT state_data FROM app_runtime_state WHERE state_id = 1');
-    if (rows.length) {
-      const stored = rows[0].state_data;
-      db = typeof stored === 'string' ? JSON.parse(stored) : stored;
-    } else {
-      db = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : seed();
-      await pool.execute('INSERT INTO app_runtime_state (state_id, state_data) VALUES (1, ?)', [JSON.stringify(db)]);
-    }
     const connection = await pool.getConnection();
     try {
-      await connection.beginTransaction();
-      await syncRelationalTables(connection, db);
+      await connection.query('START TRANSACTION READ ONLY');
+      const [rows] = await connection.execute(selectState);
+      db = rows.length ? parseData(rows[0].state_data) : await loadRelationalTables(connection);
       await connection.commit();
     } catch (error) {
       await connection.rollback();
@@ -131,13 +197,19 @@ export function createMysqlStore({ file = resolve(process.env.DATA_FILE || 'data
     change(fn) {
       const operation = writes.then(async () => {
         await ready;
-        const next = structuredClone(db);
-        const result = fn(next);
+        let next, result;
         const connection = await pool.getConnection();
         try {
           await connection.beginTransaction();
-          await connection.execute('UPDATE app_runtime_state SET state_data = ? WHERE state_id = 1', [JSON.stringify(next)]);
-          await syncRelationalTables(connection, next);
+          const [rows] = await connection.execute(selectState + ' FOR UPDATE');
+          const previous = rows.length ? parseData(rows[0].state_data) : await loadRelationalTables(connection);
+          next = structuredClone(previous);
+          result = fn(next);
+          await syncRelationalTables(connection, previous, next);
+          const sql = rows.length
+            ? 'UPDATE app_runtime_state SET state_data = ? WHERE state_id = 1'
+            : 'INSERT INTO app_runtime_state (state_id, state_data) VALUES (1, ?)';
+          await connection.execute(sql, [JSON.stringify(next)]);
           await connection.commit();
         } catch (error) {
           await connection.rollback();

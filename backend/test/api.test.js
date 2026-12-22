@@ -7,6 +7,16 @@ import { once } from 'node:events';
 import { createApp } from '../src/app.js';
 import { createConnection } from 'mysql2/promise';
 import { randomBytes } from 'node:crypto';
+import { mysqlOptions } from '../src/store.js';
+
+test('TLS valida el certificado y la identidad del servidor', () => {
+  const { ssl } = mysqlOptions({ DB_SSL: 'true', DB_SSL_CA: 'isrgrootx1.pem' });
+  assert.equal(ssl.rejectUnauthorized, true);
+  assert.equal(ssl.verifyIdentity, true);
+  assert.match(ssl.ca.toString(), /BEGIN CERTIFICATE/);
+  assert.throws(() => mysqlOptions({ DB_SSL: 'true', DB_SSL_CA: 'missing.pem' }), { code: 'ENOENT' });
+  assert.equal(mysqlOptions({ DB_SSL: 'false' }).ssl, undefined);
+});
 
 test('API Alma Colectiva: flujos, permisos, CORS y persistencia', async t => {
   const dir = mkdtempSync(join(tmpdir(),'alma-test-')), dataFile = join(dir,'db.json');
@@ -31,7 +41,10 @@ test('API Alma Colectiva: flujos, permisos, CORS y persistencia', async t => {
   if (connection) {
     await connection.query('USE ' + database);
     const sql = readFileSync(new URL('../alma_colectiva_xampp.sql', import.meta.url),'utf8');
+    await connection.query('SET NAMES utf8mb4');
     for (const statement of sql.match(/CREATE TABLE IF NOT EXISTS [^;]+ENGINE=InnoDB;/g)) await connection.query(statement);
+    for (const statement of sql.match(/^INSERT IGNORE INTO [\s\S]*?;$/gm)) await connection.query(statement);
+    await connection.query("INSERT INTO admin_history (id, data) VALUES ('imported', JSON_OBJECT('id','imported'))");
   }
   async function start() {
     app = createApp({dataFile, driver});
@@ -41,6 +54,11 @@ test('API Alma Colectiva: flujos, permisos, CORS y persistencia', async t => {
   }
   await start();
   let base = `http://127.0.0.1:${server.address().port}/api`;
+  if (connection) {
+    assert.equal((await connection.query('SELECT * FROM app_runtime_state'))[0].length, 0);
+    await connection.query("UPDATE admin_history SET actor = 'external' WHERE id = 'imported'");
+  }
+  assert.equal((await call('/health')).persistence, connection ? 'MySQL' : 'JSON');
   async function call(path, method='GET', body, token, expected=200, headers={}) {
     const response = await fetch(base+path,{ method, headers:{ ...(body !== undefined ? {'Content-Type':'application/json'} : {}), ...(token ? {Authorization:`Bearer ${token}`} : {}), ...headers }, body:body === undefined ? undefined : JSON.stringify(body) });
     const value = response.status === 204 ? null : await response.json();
@@ -179,5 +197,10 @@ test('API Alma Colectiva: flujos, permisos, CORS y persistencia', async t => {
     const raw = connection ? (await connection.query('SELECT state_data FROM app_runtime_state'))[0][0].state_data : readFileSync(dataFile,'utf8');
     const db = typeof raw === 'string' ? JSON.parse(raw) : raw;
     assert.equal(db.users[0].password,undefined); assert.ok(db.users[0].passwordHash);
+    if (connection) {
+      assert.ok(db.history.some(row => row.id === 'imported'));
+      const [rows] = await connection.query("SELECT actor FROM admin_history WHERE id = 'imported'");
+      assert.equal(rows[0].actor, 'external');
+    }
   });
 });

@@ -1,13 +1,13 @@
 import { createApp } from './app.js';
 
 const port = Number(process.env.PORT || 3001);
-const host = process.env.HOST || '127.0.0.1';
+const host = process.env.HOST || '0.0.0.0';
 const app = createApp();
 
 try {
   await app.locals.ready;
 } catch (error) {
-  console.error(`No se pudo iniciar la persistencia (${process.env.DB_DRIVER || 'json'}): ${error.message}`);
+  console.error(`No se pudo iniciar la persistencia (${process.env.DB_DRIVER || 'json'}): ${error.code || 'Error de configuración'}`);
   await app.locals.closeStore?.().catch(() => {});
   process.exit(1);
 }

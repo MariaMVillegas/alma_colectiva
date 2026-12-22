@@ -64,13 +64,29 @@ Funciona sin `.env`. Para cambiar opciones, copia `.env.example` como `.env`. En
 Copy-Item .env.example .env
 ```
 
-`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` y `DB_NAME` configuran MySQL. El `.env` incluido usa la configuración habitual de XAMPP (`root` sin contraseña); actualiza `DB_PASSWORD` si tu MySQL tiene una. `PORT`, `HOST` y `CORS_ORIGINS` configuran el servidor y los orígenes permitidos. `DATA_FILE` se usa como origen de migración inicial si aún no existe estado guardado en MySQL.
+`DB_DRIVER=mysql` usa `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` y `DB_NAME`. Para XAMPP local usa `DB_SSL=false`. Solo el modo `DB_DRIVER=json` usa `DATA_FILE`.
+
+## Railway y TiDB Cloud
+
+Usa `backend` como raíz del servicio, Node.js 22.9 o posterior y `npm start`. Incluye el certificado público `isrgrootx1.pem` en el despliegue. Configura las variables en Railway y deja que Railway asigne `PORT`.
+
+```dotenv
+HOST=0.0.0.0
+DB_DRIVER=mysql
+DB_NAME=alma_colectiva
+DB_SSL=true
+DB_SSL_CA=isrgrootx1.pem
+```
+
+Copia desde Connect de TiDB Cloud el host, puerto, usuario completo con prefijo de clúster y contraseña en sus respectivas variables. Define `CORS_ORIGINS` con los orígenes del frontend separados por comas.
+
+Antes de habilitar escrituras, ejecuta `node --env-file-if-exists=.env src/check-tidb.js` desde `backend` con las variables del destino. Solo ejecuta un SELECT. Comprueba que `tidb` y `expected_db` valgan 1 y revisa los recuentos. No vuelvas a importar el SQL en una base con datos. Usa una réplica de la API porque las sesiones y la caché residen en memoria.
 
 ## Importar el esquema en XAMPP
 
 El archivo `alma_colectiva_xampp.sql` crea la base `alma_colectiva`, sus tablas y una copia de los datos iniciales de demostración. Enciende **MySQL** desde el panel de XAMPP, abre `http://localhost/phpmyadmin`, entra a **Importar**, selecciona el archivo `.sql` y pulsa **Importar**.
 
-Al iniciar por primera vez, el backend carga el estado existente de `data/db.json` en `app_runtime_state`. Después, MySQL es la fuente persistente y las tablas relacionales se actualizan en la misma transacción. El archivo JSON queda como copia de migración inicial.
+El arranque requiere el esquema existente y solo lee datos. Si falta la fila 1 de `app_runtime_state`, reconstruye el estado desde las columnas JSON y las relaciones importadas. La primera operación de escritura guarda el estado y los cambios puntuales en una sola transacción. Si la fila ya existe, tiene prioridad.
 
 Por defecto permite `localhost:5173`, `127.0.0.1:5173`, `localhost:3000`, `localhost:4200` y `localhost:5174`, con protocolo `http://`. Si Vite usa 5175 u otro puerto, agrégalo y reinicia el backend. Postman no necesita CORS. No uses `*` para ocultar un error de configuración.
 
@@ -83,7 +99,7 @@ Por defecto permite `localhost:5173`, `127.0.0.1:5173`, `localhost:3000`, `local
 | `src/store.js` | Persistencia MySQL y sincronización de las tablas |
 | `src/validation.js` | Validación compartida |
 | `data/frontend-seed.json` | Copia serializada de los datos de tu frontend |
-| `data/db.json` | Datos de origen para la primera migración a MySQL |
+| `data/db.json` | Persistencia local del modo JSON |
 | `docs/API.md` | Contratos, endpoints y cuerpos de ejemplo |
 | `docs/CONEXION_FRONTEND.md` | Correspondencia con tus componentes y contexto |
 | `docs/ANALISIS_FRONTEND.md` | Análisis y decisiones de compatibilidad |

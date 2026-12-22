@@ -49,7 +49,7 @@ function campaignInput(body, previous) {
   return result;
 }
 export function createApp({ dataFile = resolve(process.env.DATA_FILE || 'data/db.json'), driver = process.env.DB_DRIVER || 'json', origins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://localhost:4200,http://localhost:5174,http://localhost:8443,http://127.0.0.1:8443').split(',').map(s => s.trim()) } = {}) {
-  const store = driver === 'mysql' ? createMysqlStore({ file: dataFile }) : createStore(dataFile), sessions = new Map();
+  const store = driver === 'mysql' ? createMysqlStore() : createStore(dataFile), sessions = new Map();
   const app = express();
   app.locals.ready = store.ready || Promise.resolve();
   app.locals.closeStore = () => store.close?.();
@@ -75,7 +75,7 @@ export function createApp({ dataFile = resolve(process.env.DATA_FILE || 'data/db
   function history(db, user, action, target, detail = '') { db.history.unshift({ id: id('history'), date: displayDate(), action, target, detail, actor: user.name }); }
   function ngo(db, user) { const o = organizationFor(db,user); if (!o) fail(404, 'ONG no encontrada.'); return o; }
   const ok = (res, value, status = 200) => res.status(status).json(value);
-  app.get('/api/health', (req,res) => ok(res,{ status: 'ok', project: 'Alma Colectiva', version: '1.0.0', persistence: 'JSON', payments: 'simulation' }));
+  app.get('/api/health', (req,res) => ok(res,{ status: 'ok', project: 'Alma Colectiva', version: '1.0.0', persistence: driver === 'mysql' ? 'MySQL' : 'JSON', payments: 'simulation' }));
   app.get('/api/home', (req,res) => ok(res,{ ...snapshot.home, campaigns: publicCampaigns(store.data).filter(c => snapshot.home.campaigns.some(s => s.id === c.id)) }));
   app.get('/api/catalogs', (req,res) => ok(res,{ categories: snapshot.home.categories, campaignFilters: { ...snapshot.campaigns.campaignFilters, categories: [...new Set(publicCampaigns(store.data).map(c => c.category))], locations: [...new Set(publicCampaigns(store.data).map(c => c.location))] }, productFilters: snapshot.products.productFilters, productDonationForm: { categories: ['Ropa','Libros','Útiles escolares','Tecnología','Muebles','Electrodomésticos','Higiene','Equipos médicos','Otros'], conditions: ['Nuevo','Muy buen estado','Usado en buen estado'], departments: ['Amazonas','Áncash','Arequipa','Cusco','Junín','La Libertad','Lambayeque','Lima','Loreto','Piura'], modalities: ['Entrega directa','Coordinación de recojo'] }, frequencies: ['Donación única','Donación recurrente'], paymentMethods: ['card','wallet','transfer'], roleLabels: snapshot.auth.roleLabels }));
   app.get('/api/campaigns', (req,res) => ok(res,list(publicCampaigns(store.data),req.query)));
@@ -297,6 +297,6 @@ export function createApp({ dataFile = resolve(process.env.DATA_FILE || 'data/db
   app.get('/api/ngo/dashboard', auth('ngo'), (req,res) => { const db = store.data, organization = ngo(db,req.user); ok(res,{ organization, campaigns: db.ngoCampaigns.filter(c => c.organizationId === organization.id), products: db.productDonations.filter(d => d.organizationId === organization.id).map(ngoProduct), moneyDonations: db.moneyDonations.filter(d => d.organizationId === organization.id), monthlyEvolution: snapshot.ngo.demoNgoData[req.user.id]?.monthlyEvolution || [], historicalSeriesIsDemo: true }); });
   app.get('/api/admin/dashboard', auth('admin'), (req,res) => { const db = store.data; ok(res,{ organizations: db.organizations, users: accountRows(db), campaigns: db.ngoCampaigns, reports: db.reports, history: db.history, totalMoney: db.moneyDonations.filter(d => d.status === 'Confirmada').reduce((n,d) => n+d.amount,0), totalProductDonations: db.productDonations.length, monthlyEvolution: snapshot.admin.demoAdminEvolution, productDistribution: snapshot.admin.demoProductDistribution, activity: snapshot.admin.demoAdminActivity, historicalSeriesIsDemo: true }); });
   app.use((req,res) => res.status(404).json({ error: { message: 'Endpoint no encontrado.' } }));
-  app.use((err,req,res,next) => { const status = err.type === 'entity.parse.failed' ? 400 : err.status || 500; if (status >= 500) console.error(err); res.status(status).json({ error: { message: status >= 500 ? 'Error interno del servidor.' : err.type === 'entity.parse.failed' ? 'JSON mal formado.' : err.message } }); });
+  app.use((err,req,res,next) => { const status = err.type === 'entity.parse.failed' ? 400 : err.status || 500; if (status >= 500) console.error(err.code || 'INTERNAL_ERROR'); res.status(status).json({ error: { message: status >= 500 ? 'Error interno del servidor.' : err.type === 'entity.parse.failed' ? 'JSON mal formado.' : err.message } }); });
   return app;
 }
