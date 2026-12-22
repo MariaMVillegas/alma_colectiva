@@ -1,0 +1,38 @@
+export const demoMoneyDonations = [
+  {
+    id: "AP-24031",
+    campaignId: "aulas-abiertas",
+    campaign: "Aulas abiertas, futuros posibles",
+    organization: "Fundación Horizonte",
+    amount: 320,
+    date: "14 marzo 2026",
+    status: "Confirmada",
+  },
+  {
+    id: "AP-23884",
+    campaignId: "salud-cerca",
+    campaign: "Salud cerca de ti",
+    organization: "Red Cuidado Cercano",
+    amount: 180,
+    date: "2 marzo 2026",
+    status: "Confirmada",
+  },
+  {
+    id: "AP-23109",
+    campaignId: "raices-verdes",
+    campaign: "Raíces verdes para el barrio",
+    organization: "Semilla Urbana",
+    amount: 250,
+    date: "17 febrero 2026",
+    status: "Confirmada",
+  },
+  {
+    id: "AP-22742",
+    campaignId: "despensa-comunitaria",
+    campaign: "Una despensa para cada familia",
+    organization: "Red Barrio Vivo",
+    amount: 110,
+    date: "28 enero 2026",
+    status: "En revisión",
+  },
+]

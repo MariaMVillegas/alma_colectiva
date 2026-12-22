@@ -1,0 +1,21 @@
+{
+  "name": "alma-colectiva-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "API REST académica para el frontend Alma Colectiva",
+  "engines": {
+    "node": ">=22.9.0"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "dev": "node --env-file-if-exists=.env --watch src/server.js",
+    "test": "node --test test/*.test.js",
+    "demo": "node examples/serve-demo.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "mysql2": "^3.24.6"
+  }
+}

@@ -1,0 +1,528 @@
+{
+  "info": {
+    "name": "Alma Colectiva - API REST",
+    "description": "Ejecutar en orden. Login guarda tokens y las creaciones guardan IDs. Los cambios se guardan en el JSON local. Dinero totalmente simulado.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3001/api"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 Salud",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/health"
+      }
+    },
+    {
+      "name": "02 Catálogo de campañas",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/campaigns"
+      }
+    },
+    {
+      "name": "03 Necesidades de productos",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/product-needs"
+      }
+    },
+    {
+      "name": "04 Login donor",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"donante@demo.pe\",\n  \"password\": \"AlmaDemo1\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code < 300) pm.collectionVariables.set(\"donorToken\", pm.response.json().token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 Login ngo",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"ong@demo.pe\",\n  \"password\": \"AlmaDemo1\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code < 300) pm.collectionVariables.set(\"ngoToken\", pm.response.json().token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 Login admin",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"admin@demo.pe\",\n  \"password\": \"AlmaDemo1\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code < 300) pm.collectionVariables.set(\"adminToken\", pm.response.json().token);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 Perfil donante",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{donorToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/auth/me"
+      }
+    },
+    {
+      "name": "08 Favorito",
+      "request": {
+        "method": "PUT",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{donorToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/me/favorites/aulas-abiertas",
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "09 Mis favoritos",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{donorToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/me/favorites"
+      }
+    },
+    {
+      "name": "10 Crear borrador monetario",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{donorToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/money-donation-drafts",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"campaignId\": \"aulas-abiertas\",\n  \"amount\": 50,\n  \"frequency\": \"Donación única\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code < 300) pm.collectionVariables.set(\"draftId\", pm.response.json().draftId);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 Simular pago aprobado (repetible sin duplicar)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{donorToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/payment-attempts",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"draftId\": \"{{draftId}}\",\n  \"method\": \"wallet\",\n  \"walletAlias\": \"demo\",\n  \"academicConsent\": true,\n  \"testResult\": \"approved\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code < 300) pm.collectionVariables.set(\"receiptId\", pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 Ver comprobante",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{donorToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/payment-attempts/{{receiptId}}"
+      }
+    },
+    {
+      "name": "13 Mi historial",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{donorToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/me/money-donations"
+      }
+    },
+    {
+      "name": "14 Ofrecer producto a Manos del Valle",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{donorToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/product-donations",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"organizationId\": \"org-001\",\n  \"productName\": \"Cuadernos\",\n  \"description\": \"Cuadernos nuevos\",\n  \"category\": \"Útiles escolares\",\n  \"quantity\": 3,\n  \"condition\": \"Nuevo\",\n  \"department\": \"Cusco\",\n  \"province\": \"Cusco\",\n  \"district\": \"Cusco\",\n  \"modality\": \"Entrega directa\",\n  \"photoNames\": [\n    \"cuadernos.jpg\"\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code < 300) pm.collectionVariables.set(\"productDonationId\", pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "15 ONG coordina entrega",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{ngoToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/ngo/product-donations/{{productDonationId}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"En coordinación\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "16 ONG confirma recepción",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{ngoToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/ngo/product-donations/{{productDonationId}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"Recibido\",\n  \"receivedQuantity\": 3,\n  \"receivedDate\": \"2026-11-12\",\n  \"observations\": \"Entrega completa\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "17 Productos del donante",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{donorToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/me/product-donations"
+      }
+    },
+    {
+      "name": "18 Crear campaña ONG",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{ngoToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/ngo/campaigns",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Campaña de prueba\",\n  \"description\": \"Materiales para estudiantes\",\n  \"category\": \"Educación\",\n  \"location\": \"Abancay\",\n  \"startDate\": \"2026-11-12\",\n  \"endDate\": \"2027-06-30\",\n  \"type\": \"Dinero\",\n  \"goal\": 1000,\n  \"products\": [],\n  \"status\": \"Pendiente de revisión\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if (pm.response.code < 300) pm.collectionVariables.set(\"campaignId\", pm.response.json().id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "19 Administrador aprueba campaña",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/admin/campaigns/{{campaignId}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"status\": \"Publicada\",\n  \"reason\": \"Información revisada\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "20 Detalle público de nueva campaña",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/campaigns/{{campaignId}}"
+      }
+    },
+    {
+      "name": "21 Panel ONG",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{ngoToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/ngo/dashboard"
+      }
+    },
+    {
+      "name": "22 Panel administrador",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/admin/dashboard"
+      }
+    },
+    {
+      "name": "23 Historial administrativo",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{adminToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/admin/history"
+      }
+    },
+    {
+      "name": "24 Cerrar sesión donante",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{donorToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/auth/logout",
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

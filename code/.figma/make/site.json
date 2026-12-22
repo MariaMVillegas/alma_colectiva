@@ -1,0 +1,12 @@
+{
+  "title": "Alma Colectiva",
+  "description": "Conectamos donantes con ONG locales para transformar la solidaridad en impacto real.",
+  "language": "es",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

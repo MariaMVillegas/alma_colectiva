@@ -1,0 +1,16 @@
+<!DOCTYPE html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Alma Colectiva · Prueba de API</title>
+<style>body{font:16px system-ui;background:#f5f7f4;color:#193b32;max-width:920px;margin:48px auto;padding:24px}button,input,select{font:inherit;padding:12px;margin:5px;border:1px solid #adc5bc;border-radius:8px}button{background:#1e5e4c;color:white;cursor:pointer}pre{background:white;padding:24px;border:1px solid #ddd;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:12px}label{display:block}p{line-height:1.6}</style>
+<h1>Alma Colectiva · Prueba de API REST</h1><p>Cliente de prueba independiente. No reemplaza ni modifica tu frontend. Las peticiones usan <code>fetch</code> entre los puertos 5174 y 3001 para probar CORS.</p>
+<label>URL de la API <input id="url" value="http://localhost:3001/api" size="35"></label>
+<button id="health">Comprobar servidor</button><button id="campaigns">Consultar campañas</button><button id="products">Consultar productos</button>
+<label>Cuenta de demostración <select id="role"><option value="donante">Donante</option><option value="ong">ONG</option><option value="admin">Administrador</option></select></label><button id="login">Iniciar sesión demo</button><button id="dashboard">Consultar mi panel</button><button id="logout">Cerrar sesión</button>
+<p id="message" role="status">Inicia el backend con npm start.</p><pre id="output">Aquí aparecerán los datos de la API.</pre>
+<script>
+let token='',role='';const el=id=>document.getElementById(id);
+async function request(path,method='GET',body){const r=await fetch(el('url').value+path,{method,headers:{...(body?{'Content-Type':'application/json'}:{}),...(token?{Authorization:'Bearer '+token}:{})},body:body?JSON.stringify(body):undefined});const data=r.status===204?null:await r.json();if(!r.ok)throw new Error(data.error?.message||'Error HTTP '+r.status);return data;}
+function action(id,fn){el(id).onclick=async()=>{el('message').textContent='Consultando…';try{const data=await fn();el('message').textContent='Petición completada correctamente.';el('output').textContent=JSON.stringify(data,null,2);}catch(e){el('message').textContent=e.message;}}}
+action('health',()=>request('/health'));action('campaigns',()=>request('/campaigns'));action('products',()=>request('/product-needs'));
+action('login',async()=>{const data=await request('/auth/login','POST',{email:el('role').value+'@demo.pe',password:'AlmaDemo1'});token=data.token;role=data.user.role;return data.user;});
+action('dashboard',()=>request({donor:'/me/dashboard',ngo:'/ngo/dashboard',admin:'/admin/dashboard'}[role]||'/auth/me'));
+action('logout',async()=>{await request('/auth/logout','POST',{});token='';role='';return {message:'Sesión cerrada'};});
+</script></html>
