@@ -1,10 +1,9 @@
+import CheckoutHistory from "../components/CheckoutHistory"
 import { useState } from "react"
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom"
 import Brand from "../components/Brand"
 import { Badge, Button, Card } from "../components/ui"
 import { useAuth } from "../auth/AuthContext"
-import { campaignCatalog } from "../data/campaigns"
-import { demoAdminActivity, demoAdminEvolution, demoProductDistribution } from "../data/admin"
 import { formatPEN } from "../utils/currency"
 import { AdminHistoryView, CampaignsManagement, ModerationManagement, OrganizationsManagement, UsersManagement } from "./AdminManagement"
 import "../admin-dashboard.css"
@@ -42,7 +41,7 @@ function AdminSummary({ groups }) {
         <div>
           <span className="eyebrow">Indicadores generales</span>
           <h2 id="admin-summary-title">Resumen de la plataforma</h2>
-          <p>Consulta los registros disponibles en la sesión.</p>
+          <p>Consulta los registros disponibles.</p>
         </div>
       </div>
       <div className="admin-summary__groups">
@@ -71,10 +70,11 @@ function AdminSummary({ groups }) {
 }
 
 function GlobalCharts({ campaigns }) {
-  const max = Math.max(...demoAdminEvolution.map((item) => item.amount))
+  const { monthlyEvolution, productDistribution: distribution } = useAuth()
+  const max = Math.max(1, ...monthlyEvolution.map((item) => item.amount))
   const categories = Object.entries(campaigns.reduce((result, campaign) => ({ ...result, [campaign.category]: (result[campaign.category] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]).slice(0, 5)
   const maxCategory = Math.max(...categories.map(([, value]) => value), 1)
-  const maxProducts = Math.max(...demoProductDistribution.map((item) => item.value))
+  const maxProducts = Math.max(1, ...distribution.map((item) => item.value))
 
   return (
     <section className="admin-charts">
@@ -82,10 +82,10 @@ function GlobalCharts({ campaigns }) {
         <div><span className="eyebrow">Resumen de registros</span><h3>Evolución monetaria</h3></div>
         <div className="admin-line-chart">
           <svg aria-label="Evolución de aportes monetarios" preserveAspectRatio="none" role="img" viewBox="0 0 600 190">
-            <polyline fill="none" points={demoAdminEvolution.map((item, index) => `${index * 120},${180 - (item.amount / max) * 160}`).join(" ")} />
-            {demoAdminEvolution.map((item, index) => <circle cx={index * 120} cy={180 - (item.amount / max) * 160} key={item.month} r="5" />)}
+            <polyline fill="none" points={monthlyEvolution.map((item, index) => `${index * 120},${180 - (item.amount / max) * 160}`).join(" ")} />
+            {monthlyEvolution.map((item, index) => <circle cx={index * 120} cy={180 - (item.amount / max) * 160} key={item.month} r="5" />)}
           </svg>
-          <div>{demoAdminEvolution.map((item) => <span key={item.month}><strong>{formatPEN(item.amount)}</strong><small>{item.month}</small></span>)}</div>
+          <div>{monthlyEvolution.map((item) => <span key={item.month}><strong>{formatPEN(item.amount)}</strong><small>{item.month}</small></span>)}</div>
         </div>
       </Card>
       <Card className="admin-chart">
@@ -94,18 +94,19 @@ function GlobalCharts({ campaigns }) {
       </Card>
       <Card className="admin-chart">
         <div><span className="eyebrow">Aportes materiales</span><h3>Distribución de productos</h3></div>
-        <div className="admin-horizontal-bars admin-horizontal-bars--products">{demoProductDistribution.map((item) => <div key={item.label}><span>{item.label}</span><div><i style={{ width: `${(item.value / maxProducts) * 100}%` }} /></div><strong>{item.value}</strong></div>)}</div>
+        <div className="admin-horizontal-bars admin-horizontal-bars--products">{distribution.map((item) => <div key={item.label}><span>{item.label}</span><div><i style={{ width: `${(item.value / maxProducts) * 100}%` }} /></div><strong>{item.value}</strong></div>)}</div>
       </Card>
     </section>
   )
 }
 
 function AdminAlerts({ organizations, pendingCampaigns, onNavigate }) {
+  const { moneyDonations } = useAuth()
   const pendingOrganizations = organizations.filter((item) => item.status === "Pendiente de verificación")
   const alerts = [
     { id: "organizations", count: pendingOrganizations.length, title: "ONG por verificar", text: "Solicitudes institucionales pendientes de revisión.", view: "verificaciones", priority: "Alta" },
     { id: "campaigns", count: pendingCampaigns.length, title: "Campañas por revisar", text: "Contenido enviado por organizaciones verificadas.", view: "campanas", priority: "Media" },
-    { id: "donations", count: 2, title: "Aportes en revisión", text: "Registros pendientes de clasificación.", view: "donaciones", priority: "Baja" },
+    { id: "donations", count: moneyDonations.filter(row => row.status === "En revisión").length, title: "Aportes en revisión", text: "Registros pendientes de clasificación.", view: "donaciones", priority: "Baja" },
   ]
   return (
     <section className="admin-alerts">
@@ -116,10 +117,11 @@ function AdminAlerts({ organizations, pendingCampaigns, onNavigate }) {
 }
 
 function RecentActivity() {
+  const { adminHistory } = useAuth()
   return (
     <section className="admin-activity">
       <div className="admin-section-heading"><div><span className="eyebrow">Plataforma</span><h2>Actividad reciente</h2></div></div>
-      <div>{demoAdminActivity.map((item) => <article key={item.id}><span>{item.type.slice(0, 1)}</span><div><small>{item.date} · {item.type}</small><h3>{item.title}</h3></div><Badge tone={activityTone[item.status]}>{item.status}</Badge></article>)}</div>
+      <div>{adminHistory.slice(0, 5).map((item) => <article key={item.id}><span>{(item.action || "A").slice(0, 1)}</span><div><small>{item.date} · {item.action}</small><h3>{item.target}</h3></div><Badge tone={activityTone[item.status]}>{item.actor}</Badge></article>)}</div>
     </section>
   )
 }
@@ -169,7 +171,7 @@ function DonationsAdminView({ moneyDonations, products }) {
   const unitLabel = (quantity) => `${quantity} ${Number(quantity) === 1 ? "unidad" : "unidades"}`
   return (
     <section aria-labelledby="admin-donations-title">
-      <div className="admin-section-heading"><div><span className="eyebrow">Vista global</span><h2 id="admin-donations-title">Donaciones</h2><p>Consulta los aportes y las ofertas de productos registrados en esta sesión.</p></div></div>
+      <div className="admin-section-heading"><div><span className="eyebrow">Vista global</span><h2 id="admin-donations-title">Donaciones</h2><p>Consulta los aportes y las ofertas de productos registrados.</p></div></div>
       <div className="grid gap-5">
         <DonationRegister
           description={`${moneyDonations.length} ${moneyDonations.length === 1 ? "aporte registrado" : "aportes registrados"} · Sin cobros`}
@@ -200,7 +202,7 @@ function DonationsAdminView({ moneyDonations, products }) {
 
 export default function AdminDashboard() {
   const {
-    user, logout, ngoCampaignsByOrganization, moneyDonations, productDonations,
+    user, logout, campaignCatalog, ngoCampaignsByOrganization, moneyDonations, productDonations,
     adminOrganizations, adminUsers, adminReports, adminHistory,
     reviewOrganization, reviewCampaign, updateAdminUserStatus, updateModerationReport,
   } = useAuth()
@@ -262,6 +264,7 @@ export default function AdminDashboard() {
           {activeView === "organizaciones" && <OrganizationsManagement onReview={reviewOrganization} organizations={registeredOrganizations} />}
           {activeView === "usuarios" && <UsersManagement currentUser={user} onUpdateStatus={updateAdminUserStatus} users={adminUsers} />}
           {activeView === "campanas" && <CampaignsManagement campaigns={campaigns} onReview={reviewCampaign} organizations={registeredOrganizations} />}
+          {activeView === "donaciones" && <CheckoutHistory />}
           {activeView === "donaciones" && <DonationsAdminView moneyDonations={moneyDonations} products={productDonations} />}
           {activeView === "verificaciones" && <div className="verification-management-stack"><OrganizationsManagement onReview={reviewOrganization} organizations={registeredOrganizations.filter((item) => item.status === "Pendiente de verificación")} /><CampaignsManagement campaigns={campaigns.filter((item) => item.status === "Pendiente de revisión")} onReview={reviewCampaign} organizations={registeredOrganizations} /></div>}
           {activeView === "moderacion" && <ModerationManagement onUpdate={updateModerationReport} reports={adminReports} />}

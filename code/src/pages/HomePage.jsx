@@ -1,8 +1,9 @@
+import { useAuth } from "../auth/AuthContext"
 import { useEffect } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { Badge, Button, Card } from "../components/ui"
 import { Footer, Header } from "../components/Layout"
-import { campaigns, categories, organizations } from "../data/home"
+import { categories } from "../data/home"
 import { formatPEN } from "../utils/currency"
 import "../home.css"
 
@@ -69,6 +70,8 @@ function CampaignCard({ campaign, onOpen }) {
 }
 
 export default function HomePage() {
+  const { campaignCatalog, organizations } = useAuth()
+  const campaigns = campaignCatalog.filter(c => c.type !== "Productos" && c.goal > 0).slice(0, 3)
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -170,7 +173,7 @@ export default function HomePage() {
           <div className="container">
             <SectionHeading eyebrow="Organizaciones locales" title="Personas que trabajan cada día por su comunidad" text="Explora las organizaciones del catálogo y las causas que acompañan." />
             <div className="organizations__grid">
-              {organizations.map((organization, index) => (
+              {organizations.slice(0, 3).map((organization, index) => (
                 <Card className="organization-card" key={organization.id}>
                   <div className={`organization-card__logo organization-card__logo--${index + 1}`}>{organization.initials}</div>
                   <Badge tone="success">{organization.focus}</Badge>

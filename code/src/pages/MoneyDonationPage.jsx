@@ -3,7 +3,6 @@ import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
 import { Footer, Header } from "../components/Layout"
 import { Badge, Button, Field } from "../components/ui"
 import { useAuth } from "../auth/AuthContext"
-import { campaignCatalog } from "../data/campaigns"
 import { formatPEN } from "../utils/currency"
 import "../money-donation.css"
 
@@ -73,14 +72,13 @@ function DonationSummary({ campaign, values, onEdit, onContinue }) {
 export default function MoneyDonationPage() {
   const { campaignId } = useParams()
   const navigate = useNavigate()
-  const { user, moneyDonationDraft, setMoneyDonationDraft, publicNgoCampaigns } = useAuth()
+  const { user, moneyDonationDraft, setMoneyDonationDraft, campaignCatalog, publicNgoCampaigns } = useAuth()
   const campaign = [...campaignCatalog, ...publicNgoCampaigns].find((item) => item.id === campaignId)
   const initialValues = useMemo(() => {
     if (moneyDonationDraft?.campaignId === campaignId) return moneyDonationDraft
     const nameParts = user?.name?.trim().split(/\s+/) || []
     return {
       campaignId,
-      draftId: `DON-${Date.now()}`,
       amount: "",
       frequency: "Donación única",
       firstName: user?.firstName || nameParts[0] || "",
@@ -110,7 +108,7 @@ export default function MoneyDonationPage() {
     const nextErrors = {}
     const amount = Number(values.amount)
     if (!values.amount) nextErrors.amount = "Selecciona o introduce un monto."
-    else if (!Number.isFinite(amount) || amount <= 0) nextErrors.amount = "El monto debe ser mayor que cero."
+    else if (!Number.isFinite(amount) || amount < 1 || amount > 1000000 || !/^\d+(\.\d{1,2})?$/.test(values.amount)) nextErrors.amount = "Ingresa entre S/ 1 y S/ 1 000 000 con máximo dos decimales."
     if (!values.frequency) nextErrors.frequency = "Selecciona una frecuencia."
     if (!values.firstName.trim()) nextErrors.firstName = "Indica tu nombre."
     if (!values.lastName.trim()) nextErrors.lastName = "Indica tus apellidos."
@@ -121,7 +119,7 @@ export default function MoneyDonationPage() {
       window.requestAnimationFrame(() => document.querySelector("[aria-invalid='true']")?.focus())
       return
     }
-    const draft = { ...values, amount: String(amount), campaignId }
+    const draft = { ...values, requestId: crypto.randomUUID(), amount: String(amount), campaignId }
     setValues(draft)
     setMoneyDonationDraft(draft)
     setStep("summary")
@@ -158,7 +156,7 @@ export default function MoneyDonationPage() {
                   <div className="amount-options">
                     {quickAmounts.map((amount) => <button aria-pressed={Number(values.amount) === amount} className={Number(values.amount) === amount ? "active" : ""} key={amount} onClick={() => selectAmount(amount)} type="button">{formatPEN(amount)}</button>)}
                   </div>
-                  <Field error={errors.amount} label="Otro monto en S/ *" min="0.01" name="amount" onChange={update} placeholder="0.00" step="0.01" type="number" value={values.amount} />
+                  <Field error={errors.amount} label="Otro monto en S/ *" min="1" name="amount" onChange={update} placeholder="0.00" step="0.01" type="number" value={values.amount} />
                 </fieldset>
                 <fieldset>
                   <legend><span>02</span><div><strong>Frecuencia</strong><small>Indica la frecuencia del aporte. No se programarán cobros.</small></div></legend>

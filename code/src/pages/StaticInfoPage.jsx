@@ -6,17 +6,17 @@ const content = {
   privacidad: {
     eyebrow: "Información sobre tus datos",
     title: "Privacidad",
-    text: "Alma Colectiva funciona en esta versión únicamente con estado local de React. Los datos introducidos no se envían a un servidor ni se conservan de forma permanente.",
+    text: "Los datos de cuenta y los aportes se guardan en el servidor. El navegador mantiene un identificador de sesión temporal.",
   },
   terminos: {
-    eyebrow: "Condiciones de la sesión",
+    eyebrow: "Condiciones de uso",
     title: "Términos de uso",
-    text: "Los datos que ves no acreditan operaciones reales. La plataforma no procesa cobros ni envíos, y los cambios se conservan solo durante la sesión.",
+    text: "Las operaciones de Mercado Pago son de prueba. Las organizaciones coordinan los envíos con los donantes.",
   },
   cookies: {
     eyebrow: "Navegación local",
     title: "Cookies",
-    text: "El sitio no usa herramientas de seguimiento ni guarda preferencias de forma permanente. El estado de la experiencia se pierde al recargar la aplicación.",
+    text: "Se utiliza almacenamiento de sesión para autenticar las solicitudes a la API. Cerrar sesión no elimina los registros.",
   },
 }
 

@@ -1,20 +1,15 @@
-# Frontend, API y MySQL
+# Conexión de React con Railway y TiDB
 
-El frontend `Alma Colectiva visual identity` usa `src/services/api.js` para comunicarse con esta API en `http://localhost:3001/api`. La API autentica las solicitudes y guarda el estado de la aplicación en MySQL, en la base `alma_colectiva`.
+En el servicio del frontend configura `VITE_API_URL=https://alma-backend-production-fd878e3b.up.railway.app/api` **antes de compilar** y ejecuta `npm run build` en la raíz. Publica `code/dist` con fallback a `index.html`. Vite integra el valor en el JavaScript generado. Un cambio de variable requiere una compilación nueva. En desarrollo se puede usar `VITE_API_URL=http://localhost:3001/api` y ejecutar `pnpm dev` en `code`.
 
-## Iniciar el proyecto
-
-1. En XAMPP, inicia **MySQL**. Importa `alma_colectiva_xampp.sql` desde phpMyAdmin si aún no has creado el esquema.
-2. Revisa el archivo `.env` del backend. La configuración incluida usa `127.0.0.1:3306`, base `alma_colectiva`, usuario `root` y contraseña vacía, valores habituales de XAMPP. Cambia `DB_PASSWORD` si corresponde.
-3. En una terminal del backend, ejecuta `npm start`.
-4. En otra terminal, inicia el frontend con `pnpm dev`.
-
-Comprueba el API en `http://localhost:3001/api/health`. El servidor espera a que MySQL esté disponible antes de aceptar peticiones; si MySQL está detenido o las credenciales no coinciden, no inicia.
+En el backend configura `CORS_ORIGINS` con el origen del frontend sin barra final, `DB_DRIVER=mysql`, los parámetros de TiDB y TLS. Conserva las variables privadas de [Mercado Pago](MERCADO_PAGO.md) solo en el backend. Ejecuta `npm start` en `backend`. Comprueba `GET /api/health` y que la pestaña Red del navegador muestre solicitudes a la API esperada.
 
 ## Persistencia
 
-`app_runtime_state` contiene el estado de aplicación que utiliza la API. Las tablas relacionales (`users`, `organizations`, `campaigns`, `product_needs`, `product_donations`, `money_donations`, favoritos y tablas administrativas) se sincronizan en la misma transacción cada vez que cambia el estado.
+El servidor carga la fila 1 de `app_runtime_state` o reconstruye el estado desde las tablas relacionales si falta. Las cuentas y las credenciales proceden de `users`. Al guardar se bloquea la instantánea, se aplican solo los cambios relacionales y se actualiza la instantánea en la misma transacción. No se importa JSON local a MySQL. No reimportes el SQL en producción.
 
-En el primer inicio, si MySQL todavía no tiene estado de aplicación, el backend copia el contenido existente de `data/db.json` a MySQL. Después, MySQL es la fuente persistente. Puedes volver a importar el SQL: las filas iniciales usan `INSERT IGNORE` y no sustituyen los datos ya guardados.
+El registro responde con 201 después de confirmar la transacción. El navegador conserva en `sessionStorage` solo el token y su vencimiento y recupera el perfil mediante `/api/auth/me`. Las sesiones del servidor viven en memoria durante un máximo de ocho horas. Usa una réplica y vuelve a iniciar sesión después de reiniciar el backend. Las cuentas y los aportes permanecen en MySQL.
 
-El token de sesión se conserva en memoria y vence a las ocho horas; después de reiniciar el servidor o recargar la página, vuelve a iniciar sesión. Las operaciones de pago son simuladas y no cobran dinero real.
+## Verificación aislada
+
+Ejecuta los tests de `backend` con `TEST_MYSQL=1` únicamente sobre una instancia local de pruebas con `DB_SSL=false`. La suite crea un esquema aleatorio y lo elimina al terminar. Incluye un registro y un nuevo login con procesos Node separados. Para las pruebas del navegador consulta [la guía de pruebas](MERCADO_PAGO.md).

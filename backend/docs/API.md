@@ -19,7 +19,7 @@ Códigos: 400 entrada inválida; 401 sesión/credenciales inválidas; 403 rol, p
 | GET | /catalogs | campaignFilters, productFilters, productDonationForm, frequencies, paymentMethods, roleLabels |
 | GET | /campaigns | Catálogo público combinado |
 | GET | /campaigns/:id | Campaña y story/purpose/donationUse si figuran en el original |
-| GET | /campaigns/:id/updates | Novedades demo del prototipo |
+| GET | /campaigns/:id/updates | Actualizaciones de la campaña, si existen |
 | GET | /product-needs | Necesidades de productos |
 | GET | /product-needs/:id | Detalle de necesidad |
 | GET | /organizations | ONG verificadas; sin datos de cuenta privados |
@@ -35,7 +35,7 @@ Los IDs públicos originales (aulas-abiertas, raices-verdes, zapatillas-escolare
 | POST | /auth/login | Público: email, password |
 | POST | /auth/register/donor | Público: name, lastName, email, password; phone opcional |
 | POST | /auth/register/ngo | Público: organizationName, institutionalEmail, password, description, category, department, district, address, representativeName; phone, representativeRole, representativePhone opcionales en API |
-| POST | /auth/forgot-password | Público: email; devuelve 202, simulated=true, emailSent=false; no cambia credenciales |
+| POST | /auth/forgot-password | 501. Recuperación por correo aún no disponible |
 | GET | /auth/me | Sesión: usuario sin hash/contraseña |
 | POST | /auth/logout | Sesión: {} |
 | PATCH | /me/profile | Donante: firstName, lastName, email, phone; ONG: organizationName, description, category, location, address, contactName, email, phone, logo |
@@ -64,7 +64,7 @@ En las demás peticiones privadas enviar `Authorization: Bearer <token>`. Un don
 | GET | /me/money-donations | Historial monetario propio |
 | POST | /money-donation-drafts | Borrador monetario |
 | GET | /me/money-donation-draft | Último borrador propio o null |
-| POST | /payment-attempts | Simulación y eventual registro del aporte |
+| POST | /payment-attempts | Crea o recupera la orden de prueba de Checkout Pro |
 | GET | /payment-attempts/:id | Intento/comprobante propio |
 
 Producto (los datos de contacto pueden omitirse si existen en el perfil):
@@ -98,18 +98,17 @@ Borrador monetario:
 
 `amount`: 1–1 000 000, hasta dos decimales, expresado en soles como el frontend. Frecuencia: `Donación única` o `Donación recurrente`; no activa cobros futuros. El servidor devuelve un `draftId` nuevo, que debes reutilizar al reintentar su pago.
 
-Simulación con billetera:
+Para reintentar la creación de un borrador se puede enviar el mismo `requestId` (UUID) junto con los mismos datos.
 
-```json
-{"draftId":"ID_DEVUELTO","method":"wallet","walletAlias":"billetera-demo","academicConsent":true,"testResult":"approved"}
-```
+| Método | Ruta | Resultado |
+| --- | --- | --- |
+| POST | /payment-attempts | Recibe `{"draftId":"ID_DEVUELTO"}` y devuelve `checkoutUrl` para navegar a Mercado Pago |
+| POST | /checkout/:draftId/verify | Recibe `{}` y devuelve el resultado consultado en Orders para el donante autenticado |
+| GET | /checkout/history | Operaciones de prueba del donante, de la ONG autenticada o de todas las campañas para administración |
+| GET | /checkout/progress | Recaudación de prueba de campañas públicas por identificador |
+| POST | /mercadopago/webhook | Notificación firmada de Mercado Pago, sin token de sesión |
 
-- `card`: requiere `cardHolder` ficticio y `cardType`: `Crédito ficticia` o `Débito ficticia`.
-- `wallet`: requiere `walletAlias` ficticio.
-- `transfer`: requiere `transferBank` y `transferReference` ficticios.
-- `testResult`: `approved`, `rejected` o `pending`.
-- Solo `approved` crea la donación confirmada e incrementa recaudación. Un borrador aprobado siempre devuelve el mismo resultado al reintentarse. Un pendiente/rechazado puede luego aprobarse.
-- No se almacenan los campos descriptivos del método; se conserva únicamente su etiqueta. No enviar datos bancarios reales.
+El resultado de la API es `pending`, `rejected` o `approved`. La aplicación nunca obtiene el estado de la URL de retorno. Los aportes aprobados tienen `isTest: true` y aumentan `testRaised` y `testDonations` sin cambiar `raised` ni `donations`. Consulta la [guía de despliegue](MERCADO_PAGO.md).
 
 ## ONG
 

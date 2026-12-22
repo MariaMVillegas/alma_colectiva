@@ -2,8 +2,6 @@ import { useEffect, useMemo, useState } from "react"
 import { useParams } from "react-router-dom"
 import { Footer, Header } from "../components/Layout"
 import { Badge, Button, Field, Select, Textarea } from "../components/ui"
-import { campaignCatalog } from "../data/campaigns"
-import { productNeeds } from "../data/products"
 import { useAuth } from "../auth/AuthContext"
 import "../donation-form.css"
 
@@ -22,13 +20,13 @@ const categories = [
 const departments = ["Amazonas", "Áncash", "Arequipa", "Cusco", "Junín", "La Libertad", "Lambayeque", "Lima", "Loreto", "Piura"]
 const conditions = ["Nuevo", "Muy buen estado", "Usado en buen estado"]
 
-function getInitialDestination(sourceId, campaigns) {
+function getInitialDestination(sourceId, campaigns, productNeeds) {
   if (productNeeds.some((need) => need.id === sourceId)) return `need:${sourceId}`
   const campaign = campaigns.find((item) => item.id === sourceId)
   return campaign ? `org:${campaign.organization}` : ""
 }
 
-function getInitialProduct(sourceId) {
+function getInitialProduct(sourceId, productNeeds) {
   const need = productNeeds.find((item) => item.id === sourceId)
   if (!need) return { productName: "", description: "", category: "", quantity: "1" }
 
@@ -73,12 +71,13 @@ function validate(values, photos) {
 
 export default function DonationProductPage({ onSubmitDonation }) {
   const { sourceId } = useParams()
-  const { publicNgoCampaigns } = useAuth()
+  const { campaignCatalog, productNeeds, publicNgoCampaigns } = useAuth()
   const availableCampaigns = useMemo(
     () => [...campaignCatalog, ...publicNgoCampaigns.filter((campaign) => !campaignCatalog.some((item) => item.id === campaign.id))],
-    [publicNgoCampaigns],
+    [campaignCatalog, publicNgoCampaigns],
   )
-  const initialProduct = useMemo(() => getInitialProduct(sourceId), [sourceId])
+  const source = publicNgoCampaigns.find(item => item.id === sourceId)
+  const initialProduct = useMemo(() => getInitialProduct(sourceId, productNeeds), [sourceId, productNeeds])
   const [values, setValues] = useState({
     ...initialProduct,
     condition: "",
@@ -86,7 +85,8 @@ export default function DonationProductPage({ onSubmitDonation }) {
     province: "",
     district: "",
     modality: "",
-    destination: getInitialDestination(sourceId, availableCampaigns),
+    campaignProductId: source?.products?.[0]?.id || "",
+    destination: getInitialDestination(sourceId, availableCampaigns, productNeeds),
     donorName: "",
     phone: "",
     email: "",
@@ -121,7 +121,7 @@ export default function DonationProductPage({ onSubmitDonation }) {
     return destination.replace("org:", "")
   }
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault()
     const nextErrors = validate(values, photos)
     setErrors(nextErrors)
@@ -130,9 +130,11 @@ export default function DonationProductPage({ onSubmitDonation }) {
       return
     }
 
+    const campaign = availableCampaigns.find(item => item.id === sourceId &&
+      values.destination === "org:" + item.organization && (item.type === "Productos" || item.donationTypes === "Ambas"))
     const donation = {
-      id: `AC-PROD-${Date.now().toString().slice(-6)}`,
-      createdAt: new Intl.DateTimeFormat("es-PE", { day: "numeric", month: "long", year: "numeric" }).format(new Date()),
+      campaignId: campaign?.id,
+      campaignProductId: values.campaignProductId,
       productName: values.productName.trim(),
       description: values.description.trim(),
       category: values.category,
@@ -151,8 +153,9 @@ export default function DonationProductPage({ onSubmitDonation }) {
       photoNames: photos.map((photo) => photo.name),
       isDemo: false,
     }
-    onSubmitDonation(donation)
-    setSubmittedDonation(donation)
+    const saved = await onSubmitDonation(donation)
+    if (!saved) return
+    setSubmittedDonation(saved)
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
 
@@ -163,9 +166,9 @@ export default function DonationProductPage({ onSubmitDonation }) {
         <main className="donation-success">
           <div className="container donation-success__inner">
             <span className="donation-success__check" aria-hidden="true">✓</span>
-            <Badge tone="success">Oferta registrada localmente</Badge>
+            <Badge tone="success">Oferta registrada</Badge>
             <h1>Gracias por convertir un objeto en una oportunidad</h1>
-            <p>Tu ofrecimiento quedó registrado correctamente para esta sesión y ya puedes consultarlo en Mis donaciones.</p>
+            <p>Tu ofrecimiento quedó registrado correctamente y ya puedes consultarlo en Mis donaciones.</p>
             <div className="donation-success__code"><span>Código de registro</span><strong>{submittedDonation.id}</strong></div>
             <div className="donation-success__summary">
               <div><span>Producto</span><strong>{submittedDonation.productName}</strong></div>
@@ -173,7 +176,7 @@ export default function DonationProductPage({ onSubmitDonation }) {
               <div><span>ONG destinataria</span><strong>{submittedDonation.destinationName}</strong></div>
               <div><span>Estado</span><strong>Pendiente de coordinación</strong></div>
             </div>
-            <p className="session-note">Este registro se conserva solamente mientras navegas en la sesión actual. No existe persistencia permanente.</p>
+            <p className="session-note">Este registro está disponible en tu cuenta.</p>
             <div className="donation-success__actions">
               <Button to="/mis-donaciones">Ver mis donaciones</Button>
               <Button to="/productos" variant="outline">Regresar al catálogo</Button>
@@ -193,7 +196,7 @@ export default function DonationProductPage({ onSubmitDonation }) {
           <div className="container donation-form-hero__inner">
             <Badge tone="accent">Donación de productos</Badge>
             <h1>Tu aporte puede hacer la diferencia</h1>
-            <p>Cuéntanos qué deseas donar. La ONG podrá consultar el ofrecimiento y coordinar contigo la entrega o el recojo durante esta sesión.</p>
+            <p>Cuéntanos qué deseas donar. La ONG podrá consultar el ofrecimiento y coordinar contigo la entrega o el recojo.</p>
             <div className="donation-steps" aria-label="Proceso de donación">
               <span><strong>1</strong>Describe</span><i /><span><strong>2</strong>Coordina</span><i /><span><strong>3</strong>Entrega</span>
             </div>
@@ -273,6 +276,10 @@ export default function DonationProductPage({ onSubmitDonation }) {
                     {[...new Set([...productNeeds.map((need) => need.organization), ...availableCampaigns.map((campaign) => campaign.organization)])].sort().map((organization) => <option key={organization} value={`org:${organization}`}>{organization}</option>)}
                   </optgroup>
                 </Select>
+                {source?.products?.length > 0 && values.destination === "org:" + source.organization &&
+                  <Select label="Producto de la campaña" name="campaignProductId" onChange={updateValue} value={values.campaignProductId}>
+                    {source.products.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </Select>}
               </fieldset>
 
               <fieldset>

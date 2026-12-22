@@ -87,7 +87,7 @@ function ProductDetail({ product, onClose, onUpdate }) {
     setErrors((current) => ({ ...current, [event.target.name]: "" }))
   }
 
-  const confirmReception = () => {
+  const confirmReception = async () => {
     const nextErrors = {}
     const quantity = Number(values.receivedQuantity)
     if (!values.receivedDate) nextErrors.receivedDate = "Indica la fecha de recepción."
@@ -95,9 +95,8 @@ function ProductDetail({ product, onClose, onUpdate }) {
     else if (quantity > Number(product.offeredQuantity)) nextErrors.receivedQuantity = `No puede superar las ${product.offeredQuantity} unidades ofrecidas.`
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length) return
-    const formattedDate = new Intl.DateTimeFormat("es-PE", { day: "numeric", month: "long", year: "numeric" }).format(new Date(`${values.receivedDate}T12:00:00`))
-    setReceiving(false)
-    onUpdate(product.id, { status: "Recibido", receivedQuantity: quantity, receivedDate: formattedDate, observations: values.observations.trim() })
+    const saved = await onUpdate(product.id, { status: "Recibido", receivedQuantity: quantity, receivedDate: values.receivedDate, observations: values.observations.trim() })
+    if (saved) setReceiving(false)
   }
 
   return (
@@ -144,9 +143,10 @@ export default function NgoDonationsReceived({ initialTab = "all", moneyDonation
   const productsReceived = products.filter((item) => item.status === "Recibido").reduce((sum, item) => sum + Number(item.receivedQuantity || item.offeredQuantity || 0), 0)
   const pendingDeliveries = products.filter((item) => item.status === "Pendiente de coordinación" || item.status === "En coordinación").length
 
-  const updateProduct = (productId, changes) => {
-    onUpdateProduct(productId, changes)
-    setProductDetail((current) => current?.id === productId ? { ...current, ...changes } : current)
+  const updateProduct = async (productId, changes) => {
+    const saved = await onUpdateProduct(productId, changes)
+    if (saved) setProductDetail(current => current?.id === productId ? saved : current)
+    return saved
   }
 
   return (

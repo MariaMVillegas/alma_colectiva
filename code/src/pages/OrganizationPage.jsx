@@ -3,12 +3,10 @@ import { useParams } from "react-router"
 import { useAuth } from "../auth/AuthContext"
 import { Header, Footer } from "../components/Layout"
 import { Badge, Button, Card } from "../components/ui"
-import { campaignCatalog } from "../data/campaigns"
-import { organizations } from "../data/home"
 
 export default function OrganizationPage() {
   const { organizationId } = useParams()
-  const { publicNgoCampaigns } = useAuth()
+  const { campaignCatalog, organizations, publicNgoCampaigns } = useAuth()
   const organization = organizations.find((item) => item.id === organizationId)
   const campaigns = organization
     ? [...campaignCatalog, ...publicNgoCampaigns].filter((item) => item.organization === organization.name && item.status !== "Finalizada")

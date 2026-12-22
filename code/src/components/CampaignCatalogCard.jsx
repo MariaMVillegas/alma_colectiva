@@ -1,3 +1,4 @@
+import { TestProgress } from "../components/CheckoutHistory"
 import { Badge, Button, Card } from "./ui"
 import { formatPEN } from "../utils/currency"
 
@@ -54,6 +55,7 @@ export default function CampaignCatalogCard({ campaign, onOpen }) {
           </div>
         )}
 
+        <TestProgress campaign={campaign} />
         <div className="catalog-card__progress">
           <div aria-label={`${progress}% completado`} aria-valuemax="100" aria-valuemin="0" aria-valuenow={progress} className="progress" role="progressbar">
             <span style={{ width: `${progress}%` }} />

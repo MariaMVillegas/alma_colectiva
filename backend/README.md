@@ -2,7 +2,7 @@
 
 API REST académica conectada al frontend React/Vite. En la configuración local usa MySQL de XAMPP y persiste ahí las cuentas, campañas, necesidades, donaciones y operaciones administrativas.
 
-El frontend usa `src/services/api.js` para comunicarse con este servidor. Para iniciar la API, primero enciende MySQL en XAMPP e importa `alma_colectiva_xampp.sql` desde phpMyAdmin. La configuración local está en `.env`.
+El frontend usa `code/src/checkout.js` para comunicarse con la API. Consulta la [configuración de React, Railway y TiDB](docs/CONEXION_FRONTEND.md).
 
 ## 1. Ejecutar en Windows / Visual Studio Code
 
@@ -50,7 +50,7 @@ El login responde `{ user, token, expiresAt }`. Para rutas privadas envía `Auth
 - Inicio, catálogos, filtros, detalles de campañas, novedades y necesidades de productos.
 - Registro de donantes y ONG; inicio/cierre de sesión, perfil y favoritos.
 - Ofertas de productos: registro, cancelación pendiente, coordinación y recepción por la ONG destinataria.
-- Donaciones monetarias: borrador y pago **simulado**, con resultado aprobado, rechazado o pendiente. Confirmar otra vez el mismo borrador no duplica el aporte.
+- Donaciones monetarias con [Mercado Pago Checkout Pro y Orders en modo de prueba](docs/MERCADO_PAGO.md).
 - ONG: campañas propias, creación, edición, envío a revisión, cierre y eliminación de borradores sin aportes.
 - Administración: verificación de ONG, moderación de campañas, activación de cuentas, incidencias e historial.
 - Paneles por rol, validación de entradas, errores JSON y CORS configurable.
@@ -116,13 +116,13 @@ npm test
 
 Las pruebas usan una carpeta temporal; no borran tu `data/db.json`. Comprueban los permisos, CORS, persistencia al reiniciar, estados, bloqueo de cuentas y reintentos de pago.
 
-Para reiniciar los datos de MySQL, respalda la base `alma_colectiva` antes de reemplazar sus registros. No borres `data/db.json` para limpiar la base después de la migración: la aplicación ya utiliza el estado guardado en MySQL.
+Nunca reimportes los datos iniciales sobre una base en uso.
 
 ## Alcance de esta versión
 
 - Proyecto academico local. Ejecuta un solo proceso del backend contra la base MySQL local.
 - Las sesiones duran ocho horas y viven en memoria: al reiniciar hay que iniciar sesión otra vez. Los registros sí permanecen.
-- No hay cobros reales, pasarela de pago ni cargos recurrentes automáticos. «Donación recurrente» es descriptivo, igual que en el frontend.
+- Checkout Pro solo admite pruebas sin cargos reales o recurrentes. «Donación recurrente» es descriptivo, igual que en el frontend.
 - Las fotos de donaciones conservan **nombres**, igual que el objeto que construye tu frontend. No se suben archivos de fotos. El logo y la imagen de campaña aceptan texto/URL o data URL hasta 3 millones de caracteres; límite total de petición 4 MB.
 - Las series históricas de gráficos y novedades son ejemplos extraídos del frontend; están identificadas como demo. Los listados y los totales actuales de donaciones provienen de los registros guardados. Los importes iniciales recaudados del catálogo son saldos de ejemplo; no se reconstruyen sumando un historial parcial.
 - Algunas ONG de catálogo no tienen cuenta de acceso demo. Se conservan como destinatarias, sin inventar credenciales.

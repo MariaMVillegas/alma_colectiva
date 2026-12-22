@@ -1,3 +1,4 @@
+import { mercadoPago, paymentRoutes } from './mercadopago.js';
 import express from 'express';
 import cors from 'cors';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -12,7 +13,7 @@ function accountRows(db) {
     return { ...row, firstName, lastName, name, email, status };
   });
 }
-const safeUser = ({ passwordHash, ...user }) => user;
+const safeUser = ({ passwordHash, password, ...user }) => user;
 const id = prefix => `${prefix}-${randomUUID()}`;
 const organizationFor = (db, user) => db.organizations.find(o => o.accountId === user.id);
 function publicCampaigns(db) {
@@ -26,6 +27,22 @@ function list(rows, query) {
   if (query.sort === 'title') result = result.toSorted((a,b) => (a.title || a.name).localeCompare(b.title || b.name));
   return result;
 }
+function monthlyEvolution(rows) {
+  const months = Array.from({length:12}, (_, month) =>
+    new Intl.DateTimeFormat('es-PE', {month:'long'}).format(new Date(2025, month, 1)));
+  const totals = new Map();
+  for (const row of rows) {
+    if (row.isTest || row.status !== 'Confirmada') continue;
+    const match = row.date?.toLowerCase().match(/(\p{L}+) (?:de )?(\d{4})$/u);
+    if (!match) continue;
+    const month = months.indexOf(match[1]);
+    if (month < 0) continue;
+    const key = Number(match[2]) * 12 + month;
+    totals.set(key, (totals.get(key) || 0) + Math.round(Number(row.amount) * 100));
+  }
+  return [...totals].sort(([a],[b]) => a-b).slice(-6).map(([key, amount]) =>
+    ({month: months[key % 12].slice(0,3) + ' ' + Math.floor(key / 12), amount: amount / 100}));
+}
 function campaignInput(body, previous) {
   const result = { ...pick(body, ['title','description','category','location','image','imageAlt','startDate','endDate','type','goal','products']), status: body.status ?? 'Borrador' };
   for (const key of ['title','description','category','location']) result[key] = text(result[key], key);
@@ -35,7 +52,7 @@ function campaignInput(body, previous) {
   if (result.endDate < result.startDate) fail(400, 'endDate debe ser posterior a startDate.');
   result.goal = number(result.goal ?? 0, 'goal', result.type === 'Productos' ? 0 : 1);
   result.image = result.image === undefined ? '' : text(result.image, 'image', 0, 3000000);
-  result.imageAlt = result.imageAlt === undefined ? result.title : text(result.imageAlt, 'imageAlt');
+  result.imageAlt = !result.imageAlt ? result.title : text(result.imageAlt, 'imageAlt');
   if (!Array.isArray(result.products ?? [])) fail(400, 'products debe ser una lista.');
   if ((result.products || []).length > 100) fail(400, 'Máximo 100 productos.');
   result.products = (result.products || []).map(p => {
@@ -48,7 +65,11 @@ function campaignInput(body, previous) {
   if (result.products.some(p => p.required < p.received)) fail(400, 'required no puede ser menor que received.');
   return result;
 }
-export function createApp({ dataFile = resolve(process.env.DATA_FILE || 'data/db.json'), driver = process.env.DB_DRIVER || 'json', origins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://localhost:4200,http://localhost:5174,http://localhost:8443,http://127.0.0.1:8443').split(',').map(s => s.trim()) } = {}) {
+export function createApp({ mp = mercadoPago(), dataFile = resolve(process.env.DATA_FILE || 'data/db.json'), driver = process.env.DB_DRIVER || 'json', origins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://localhost:4200,http://localhost:5174,http://localhost:8443,http://127.0.0.1:8443').split(',').map(s => s.trim()) } = {}) {
+  if (!['mysql', 'json'].includes(driver) ||
+      ((process.env.RAILWAY_ENVIRONMENT_ID || process.env.NODE_ENV === 'production') && driver !== 'mysql')) {
+    throw new Error('Configura DB_DRIVER=mysql para producción.');
+  }
   const store = driver === 'mysql' ? createMysqlStore() : createStore(dataFile), sessions = new Map();
   const app = express();
   app.locals.ready = store.ready || Promise.resolve();
@@ -75,18 +96,18 @@ export function createApp({ dataFile = resolve(process.env.DATA_FILE || 'data/db
   function history(db, user, action, target, detail = '') { db.history.unshift({ id: id('history'), date: displayDate(), action, target, detail, actor: user.name }); }
   function ngo(db, user) { const o = organizationFor(db,user); if (!o) fail(404, 'ONG no encontrada.'); return o; }
   const ok = (res, value, status = 200) => res.status(status).json(value);
-  app.get('/api/health', (req,res) => ok(res,{ status: 'ok', project: 'Alma Colectiva', version: '1.0.0', persistence: driver === 'mysql' ? 'MySQL' : 'JSON', payments: 'simulation' }));
+  app.get('/api/health', (req,res) => ok(res,{ status: 'ok', project: 'Alma Colectiva', version: '1.0.0', persistence: driver === 'mysql' ? 'MySQL' : 'JSON', payments: mp.enabled ? 'mercadopago-test' : 'disabled' }));
   app.get('/api/home', (req,res) => ok(res,{ ...snapshot.home, campaigns: publicCampaigns(store.data).filter(c => snapshot.home.campaigns.some(s => s.id === c.id)) }));
-  app.get('/api/catalogs', (req,res) => ok(res,{ categories: snapshot.home.categories, campaignFilters: { ...snapshot.campaigns.campaignFilters, categories: [...new Set(publicCampaigns(store.data).map(c => c.category))], locations: [...new Set(publicCampaigns(store.data).map(c => c.location))] }, productFilters: snapshot.products.productFilters, productDonationForm: { categories: ['Ropa','Libros','Útiles escolares','Tecnología','Muebles','Electrodomésticos','Higiene','Equipos médicos','Otros'], conditions: ['Nuevo','Muy buen estado','Usado en buen estado'], departments: ['Amazonas','Áncash','Arequipa','Cusco','Junín','La Libertad','Lambayeque','Lima','Loreto','Piura'], modalities: ['Entrega directa','Coordinación de recojo'] }, frequencies: ['Donación única','Donación recurrente'], paymentMethods: ['card','wallet','transfer'], roleLabels: snapshot.auth.roleLabels }));
+  app.get('/api/catalogs', (req,res) => ok(res,{ categories: snapshot.home.categories, campaignFilters: { ...snapshot.campaigns.campaignFilters, categories: [...new Set(publicCampaigns(store.data).map(c => c.category))], locations: [...new Set(publicCampaigns(store.data).map(c => c.location))] }, productFilters: snapshot.products.productFilters, productDonationForm: { categories: ['Ropa','Libros','Útiles escolares','Tecnología','Muebles','Electrodomésticos','Higiene','Equipos médicos','Otros'], conditions: ['Nuevo','Muy buen estado','Usado en buen estado'], departments: ['Amazonas','Áncash','Arequipa','Cusco','Junín','La Libertad','Lambayeque','Lima','Loreto','Piura'], modalities: ['Entrega directa','Coordinación de recojo'] }, frequencies: ['Donación única','Donación recurrente'], paymentMethods: ['mercadopago'], roleLabels: snapshot.auth.roleLabels }));
   app.get('/api/campaigns', (req,res) => ok(res,list(publicCampaigns(store.data),req.query)));
   app.get('/api/campaigns/:id', (req,res) => ok(res,find(publicCampaigns(store.data),req.params.id)));
-  app.get('/api/campaigns/:id/updates', (req,res) => { find(publicCampaigns(store.data),req.params.id); ok(res,snapshot.campaigns.demoUpdates); });
+  app.get('/api/campaigns/:id/updates', (req,res) => { const campaign = find(publicCampaigns(store.data),req.params.id); ok(res,campaign.updates || []); });
   app.get('/api/product-needs', (req,res) => ok(res,list(store.data.productNeeds,req.query)));
   app.get('/api/product-needs/:id', (req,res) => ok(res,find(store.data.productNeeds,req.params.id)));
   app.get('/api/organizations', (req,res) => ok(res,store.data.organizations.filter(o => o.status === 'Verificada').map(o => pick(o,['id','name','category','location','description','status']))));
-  app.post('/api/auth/login', (req,res) => {
+  app.post('/api/auth/login', async (req,res) => {
     const e = email(req.body.email), password = text(req.body.password,'password',1,128);
-    const user = store.data.users.find(u => u.email === e);
+    const user = await store.findAccount(e);
     if (!user || !verifyPassword(password,user.passwordHash) || user.status === 'Inactivo') fail(401,'Correo o contraseña incorrectos, o cuenta inactiva.');
     ok(res,sessionFor(user));
   });
@@ -100,14 +121,14 @@ export function createApp({ dataFile = resolve(process.env.DATA_FILE || 'data/db
     await store.change(db => { if (db.users.some(u => u.email === e)) fail(409,'Ya existe una cuenta con este correo.'); db.users.push(user); db.favorites[user.id] = []; db.adminUsers.push({ id: user.id, name: user.name, email: e, role: role === 'ngo' ? 'Representante ONG' : 'Donante', registeredAt: displayDate(), status: 'Activo' }); if (role === 'ngo') db.organizations.push({ id: user.id, accountId: user.id, name: user.name, ...pick(user,['category','location','email','phone','description']), representative: user.contactName, registeredAt: displayDate(), status: user.verificationStatus }); });
     ok(res,sessionFor(user),201);
   });
-  app.post('/api/auth/forgot-password', (req,res) => { email(req.body.email); ok(res,{ simulated: true, emailSent: false, message: 'Solicitud simulada. No se ha enviado ningún correo ni cambiado la contraseña.' },202); });
+  app.post('/api/auth/forgot-password', (req,res) => res.status(501).json({error:{message:'La recuperación por correo todavía no está disponible.'}}));
   app.get('/api/auth/me', auth(), (req,res) => ok(res,safeUser(req.user)));
   app.post('/api/auth/logout', auth(), (req,res) => { sessions.delete(req.token); res.status(204).end(); });
   app.patch('/api/me/profile', auth('donor','ngo'), async (req,res) => {
     const keys = req.user.role === 'donor' ? ['firstName','lastName','phone','email'] : ['email','organizationName','description','category','location','address','contactName','phone','logo'];
     const changes = pick(req.body,keys); for (const k of Object.keys(changes)) changes[k] = text(changes[k], k, ['phone','logo','address'].includes(k) ? 0 : 1, k === 'logo' ? 3000000 : 4000);
     if (changes.email !== undefined) { changes.email = email(changes.email); if (store.data.users.some(u => u.id !== req.user.id && u.email === changes.email)) fail(409,'Ya existe una cuenta con este correo.'); }
-    const result = await store.change(db => { const user = find(db.users,req.user.id); Object.assign(user,changes); user.name = user.role === 'donor' ? `${user.firstName} ${user.lastName}` : (changes.organizationName || user.name); db.adminUsers.filter(x => x.id === user.id).forEach(x => { x.name = user.name; x.email = user.email; }); if (user.role === 'ngo') { const o = ngo(db,user); Object.assign(o,pick(user,['name','description','category','location','address','phone','email']),{ representative: user.contactName }); db.ngoCampaigns.filter(c => c.organizationId === o.id).forEach(c => c.organization = user.name); } return safeUser(user); }); ok(res,result);
+    const result = await store.change(db => { const user = find(db.users,req.user.id); if (changes.email && db.users.some(u => u.id !== user.id && u.email === changes.email)) fail(409,'Ya existe una cuenta con este correo.'); Object.assign(user,changes); user.name = user.role === 'donor' ? `${user.firstName} ${user.lastName}` : (changes.organizationName || user.name); db.adminUsers.filter(x => x.id === user.id).forEach(x => { x.name = user.name; x.email = user.email; }); if (user.role === 'ngo') { const o = ngo(db,user); Object.assign(o,pick(user,['name','description','category','location','address','phone','email']),{ representative: user.contactName }); db.ngoCampaigns.filter(c => c.organizationId === o.id).forEach(c => c.organization = user.name); } return safeUser(user); }); ok(res,result);
   });
   app.get('/api/me/favorites', auth('donor'), (req,res) => ok(res,store.data.favorites[req.user.id] || []));
   app.put('/api/me/favorites/:id', auth('donor'), async (req,res) => { find(publicCampaigns(store.data),req.params.id); ok(res,await store.change(db => { const a = db.favorites[req.user.id] ||= []; if (!a.includes(req.params.id)) a.push(req.params.id); return a; })); });
@@ -126,7 +147,7 @@ export function createApp({ dataFile = resolve(process.env.DATA_FILE || 'data/db
     if (campaign && (campaign.status === 'Finalizada' || (campaign.type === 'Dinero' && campaign.donationTypes !== 'Ambas'))) fail(409,'La campaña no recibe productos.');
     let campaignProduct;
     if (campaign?.ngoManaged) { campaignProduct = find(campaign.products,b.campaignProductId); }
-    const d = { id: id('AC-PROD'), donorId: req.user.id, organizationId: o.id, destinationName: o.name, needId: need?.id, campaignId: campaign?.id, campaignProductId: campaignProduct?.id, createdAt: displayDate(), status: 'Pendiente de coordinación', isDemo: true, quantity: number(b.quantity,'quantity',1,1000000,true) };
+    const d = { id: id('AC-PROD'), donorId: req.user.id, organizationId: o.id, destinationName: o.name, needId: need?.id, campaignId: campaign?.id, campaignProductId: campaignProduct?.id, createdAt: displayDate(), status: 'Pendiente de coordinación', isDemo: false, quantity: number(b.quantity,'quantity',1,1000000,true) };
     for (const key of ['productName','description','category','condition','department','province','district','modality']) d[key] = text(b[key],key);
     choice(d.modality,['Entrega directa','Coordinación de recojo'],'modality');
     d.donorName = text(b.donorName ?? req.user.name,'donorName'); d.donorEmail = email(b.donorEmail ?? b.email ?? req.user.email); d.donorPhone = text(b.donorPhone ?? b.phone ?? req.user.phone,'donorPhone');
@@ -141,26 +162,21 @@ export function createApp({ dataFile = resolve(process.env.DATA_FILE || 'data/db
     if (c.type === 'Productos' || c.status === 'Finalizada') fail(409,'La campaña no recibe dinero.');
     const amount = number(b.amount,'amount',1,1000000); if (Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-7) fail(400,'amount admite hasta dos decimales.');
     const d = { draftId: id('draft'), donorId: req.user.id, campaignId: c.id, amount, frequency: choice(b.frequency ?? 'Donación única',['Donación única','Donación recurrente'],'frequency'), firstName: text(b.firstName ?? req.user.firstName,'firstName'), lastName: text(b.lastName ?? req.user.lastName,'lastName'), email: email(b.email ?? req.user.email), createdAt: new Date().toISOString() };
-    await store.change(db => db.drafts.push(d)); ok(res,d,201);
+    const key = b.requestId === undefined ? null : text(b.requestId, 'requestId', 36, 36);
+    const saved = await store.change(db => {
+      const previous = key && db.drafts.find(row => row.donorId === d.donorId && row.requestId === key);
+      if (previous) {
+        if (previous.campaignId !== d.campaignId || previous.amount !== amount || previous.email !== d.email || previous.frequency !== d.frequency || previous.firstName !== d.firstName || previous.lastName !== d.lastName) fail(409, 'Solicitud diferente.');
+        return previous;
+      }
+      if (key) d.requestId = key;
+      db.drafts.push(d);
+      return d;
+    });
+    ok(res,saved,201);
   });
   app.get('/api/me/money-donation-draft', auth('donor'), (req,res) => ok(res,store.data.drafts.filter(d => d.donorId === req.user.id).at(-1) || null));
-  app.post('/api/payment-attempts', auth('donor'), async (req,res) => {
-    const b = req.body; choice(b.method,['card','wallet','transfer'],'method'); choice(b.testResult,['approved','rejected','pending'],'testResult');
-    if (b.academicConsent !== true) fail(400,'academicConsent debe ser true.');
-    if (b.method === 'card') { text(b.cardHolder,'cardHolder'); choice(b.cardType,['Crédito ficticia','Débito ficticia'],'cardType'); }
-    if (b.method === 'wallet') text(b.walletAlias,'walletAlias');
-    if (b.method === 'transfer') { text(b.transferBank,'transferBank'); text(b.transferReference,'transferReference'); }
-    const result = await store.change(db => {
-      const draft = db.drafts.find(d => d.draftId === b.draftId && d.donorId === req.user.id); if (!draft) fail(404,'Borrador no encontrado.');
-      // Una confirmación por borrador; reintentar no incrementa el dinero dos veces.
-      const confirmed = db.attempts.find(a => a.draftId === draft.draftId && a.result === 'approved'); if (confirmed) return confirmed;
-      const c = find(publicCampaigns(db),draft.campaignId); if (c.status === 'Finalizada' || c.type === 'Productos') fail(409,'La campaña ya no recibe dinero.');
-      const previous = db.attempts.find(a => a.draftId === draft.draftId && a.result === b.testResult); if (previous) return previous;
-      const attempt = { id: id('AC-INT'), draftId: draft.draftId, donorId: req.user.id, campaignId: c.id, campaign: c.title, organizationId: c.organizationId, organization: c.organization, amount: draft.amount, date: displayDate(), frequency: draft.frequency, donorName: `${draft.firstName} ${draft.lastName}`, donorEmail: draft.email, paymentMethod: { card: 'Tarjeta ficticia', wallet: 'Billetera digital simulada', transfer: 'Transferencia simulada' }[b.method], result: b.testResult, status: { approved: 'Confirmada', pending: 'En revisión', rejected: 'Rechazada' }[b.testResult], isDemo: true };
-      if (b.testResult === 'approved') { attempt.id = id('AC-DEMO'); db.moneyDonations.unshift({ ...attempt }); const original = [...db.campaigns,...db.ngoCampaigns].find(x => x.id === c.id); original.raised = Math.round(((original.raised || 0) + draft.amount) * 100) / 100; original.donations = (original.donations || 0) + 1; }
-      db.attempts.unshift(attempt); return attempt;
-    }); ok(res,result,201);
-  });
+  paymentRoutes(app, { store, auth, publicCampaigns, mp, ngo });
   app.get('/api/payment-attempts/:id', auth('donor'), (req,res) => { const a = find(store.data.attempts,req.params.id); if (a.donorId !== req.user.id) fail(403,'Comprobante ajeno.'); ok(res,a); });
   app.get('/api/ngo/campaigns', auth('ngo'), (req,res) => ok(res,store.data.ngoCampaigns.filter(c => c.organizationId === ngo(store.data,req.user).id)));
   app.post('/api/ngo/campaigns', auth('ngo'), async (req,res) => { const o = ngo(store.data,req.user), input = campaignInput(req.body); if (input.status === 'Pendiente de revisión' && o.status !== 'Verificada') fail(409,'La ONG debe estar verificada antes de enviar a revisión.'); const c = { ...input, id: id('campaign'), organizationId: o.id, organization: o.name, organizationVerified: o.status === 'Verificada', raised: 0, donations: 0 }; await store.change(db => db.ngoCampaigns.unshift(c)); ok(res,c,201); });
@@ -271,6 +287,7 @@ export function createApp({ dataFile = resolve(process.env.DATA_FILE || 'data/db
   });
   app.put('/api/admin/donations/:type/:id', auth('admin'), async (req,res) => ok(res,await store.change(db => {
     const type = choice(req.params.type,['money','product'],'type'), list = type === 'money' ? db.moneyDonations : db.productDonations, item = find(list,req.params.id);
+    if (item.isTest) fail(409, 'La transacción de prueba solo se actualiza desde Mercado Pago.');
     if (type === 'money') {
       const oldAmount = Number(item.amount)||0, oldConfirmed = item.status === 'Confirmada';
       if (req.body.amount !== undefined) item.amount = number(req.body.amount,'amount',0.01,1000000);
@@ -287,15 +304,16 @@ export function createApp({ dataFile = resolve(process.env.DATA_FILE || 'data/db
   })));
   app.delete('/api/admin/donations/:type/:id', auth('admin'), async (req,res) => ok(res,await store.change(db => {
     const type = choice(req.params.type,['money','product'],'type'), list = type === 'money' ? db.moneyDonations : db.productDonations, item = find(list,req.params.id);
+    if (item.isTest) fail(409, 'La transacción de prueba solo se actualiza desde Mercado Pago.');
     if (type === 'money' && item.status === 'Confirmada') { const campaign = [...db.campaigns,...db.ngoCampaigns].find(c => c.id === item.campaignId); if (campaign) { campaign.raised = Math.max(0,Math.round(((Number(campaign.raised)||0)-Number(item.amount||0))*100)/100); campaign.donations = Math.max(0,(Number(campaign.donations)||0)-1); } }
     const index = list.findIndex(row => row.id === item.id); list.splice(index,1);
     history(db,req.user,'Donación eliminada',item.campaign || item.productName || item.name,item.id);
     return {id:item.id,deleted:true};
   })));
   app.patch('/api/admin/reports/:id', auth('admin'), async (req,res) => ok(res,await store.change(db => { const report = find(db.reports,req.params.id); report.status = choice(req.body.status,['Pendiente','En revisión','Resuelto','Desestimado']); report.note = text(req.body.note ?? '', 'note',0); history(db,req.user,`Incidencia: ${report.status}`,report.target,report.note); return report; })));
-  app.get('/api/me/dashboard', auth('donor'), (req,res) => { const db = store.data, moneyDonations = db.moneyDonations.filter(d => d.donorId === req.user.id), productDonations = db.productDonations.filter(d => d.donorId === req.user.id); ok(res,{ user: safeUser(req.user), moneyDonations, productDonations, favoriteCampaignIds: db.favorites[req.user.id] || [], totalDonated: moneyDonations.filter(d => d.status === 'Confirmada').reduce((n,d) => n+d.amount,0) }); });
-  app.get('/api/ngo/dashboard', auth('ngo'), (req,res) => { const db = store.data, organization = ngo(db,req.user); ok(res,{ organization, campaigns: db.ngoCampaigns.filter(c => c.organizationId === organization.id), products: db.productDonations.filter(d => d.organizationId === organization.id).map(ngoProduct), moneyDonations: db.moneyDonations.filter(d => d.organizationId === organization.id), monthlyEvolution: snapshot.ngo.demoNgoData[req.user.id]?.monthlyEvolution || [], historicalSeriesIsDemo: true }); });
-  app.get('/api/admin/dashboard', auth('admin'), (req,res) => { const db = store.data; ok(res,{ organizations: db.organizations, users: accountRows(db), campaigns: db.ngoCampaigns, reports: db.reports, history: db.history, totalMoney: db.moneyDonations.filter(d => d.status === 'Confirmada').reduce((n,d) => n+d.amount,0), totalProductDonations: db.productDonations.length, monthlyEvolution: snapshot.admin.demoAdminEvolution, productDistribution: snapshot.admin.demoProductDistribution, activity: snapshot.admin.demoAdminActivity, historicalSeriesIsDemo: true }); });
+  app.get('/api/me/dashboard', auth('donor'), (req,res) => { const db = store.data, moneyDonations = db.moneyDonations.filter(d => d.donorId === req.user.id), productDonations = db.productDonations.filter(d => d.donorId === req.user.id); ok(res,{ user: safeUser(req.user), moneyDonations, productDonations, favoriteCampaignIds: db.favorites[req.user.id] || [], totalDonated: moneyDonations.filter(d => !d.isTest && d.status === 'Confirmada').reduce((n,d) => n+d.amount,0) }); });
+  app.get('/api/ngo/dashboard', auth('ngo'), (req,res) => { const db = store.data, organization = ngo(db,req.user); ok(res,{ organization, campaigns: db.ngoCampaigns.filter(c => c.organizationId === organization.id), products: db.productDonations.filter(d => d.organizationId === organization.id).map(ngoProduct), moneyDonations: db.moneyDonations.filter(d => d.organizationId === organization.id), monthlyEvolution: monthlyEvolution(db.moneyDonations.filter(d => d.organizationId === organization.id)), historicalSeriesIsDemo: false }); });
+  app.get('/api/admin/dashboard', auth('admin'), (req,res) => { const db = store.data; ok(res,{ organizations: db.organizations, users: accountRows(db), campaigns: db.ngoCampaigns, reports: db.reports, history: db.history, totalMoney: db.moneyDonations.filter(d => !d.isTest && d.status === 'Confirmada').reduce((n,d) => n+d.amount,0), totalProductDonations: db.productDonations.length, monthlyEvolution: monthlyEvolution(db.moneyDonations), productDistribution: Object.entries(Object.groupBy(db.productDonations,d => d.category || 'Otros')).map(([label,rows]) => ({label,value:rows.reduce((sum,row) => sum + Number(row.quantity || 0),0)})), activity: db.history.slice(0,5), historicalSeriesIsDemo: false }); });
   app.use((req,res) => res.status(404).json({ error: { message: 'Endpoint no encontrado.' } }));
   app.use((err,req,res,next) => { const status = err.type === 'entity.parse.failed' ? 400 : err.status || 500; if (status >= 500) console.error(err.code || 'INTERNAL_ERROR'); res.status(status).json({ error: { message: status >= 500 ? 'Error interno del servidor.' : err.type === 'entity.parse.failed' ? 'JSON mal formado.' : err.message } }); });
   return app;

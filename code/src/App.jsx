@@ -4,7 +4,7 @@ import OrganizationPage from "./pages/OrganizationPage"
 import CampaignsPage from "./pages/CampaignsPage"
 import CampaignDetailPage from "./pages/CampaignDetailPage"
 import MoneyDonationPage from "./pages/MoneyDonationPage"
-import PaymentSimulationPage, { DemoReceiptPage } from "./pages/PaymentSimulationPage"
+import CheckoutPage, { ReceiptPage } from "./pages/CheckoutPage"
 import DonationProductPage from "./pages/DonationProductPage"
 import MyDonationsPage from "./pages/MyDonationsPage"
 import ProductNeedDetailPage from "./pages/ProductNeedDetailPage"
@@ -15,7 +15,9 @@ import StaticInfoPage from "./pages/StaticInfoPage"
 import { useAuth } from "./auth/AuthContext"
 
 function DonationProductRoute() {
-  const { addProductDonation } = useAuth()
+  const { addProductDonation, user } = useAuth()
+  if (!user) return <Navigate replace to="/iniciar-sesion" />
+  if (user.role !== "donor") return <Navigate replace to="/panel" />
   return <DonationProductPage onSubmitDonation={addProductDonation} />
 }
 
@@ -34,8 +36,8 @@ const router = createBrowserRouter([
   { path: "/productos", element: <ProductsPage /> },
   { path: "/productos/:needId", element: <ProductNeedDetailPage /> },
   { path: "/donar/dinero/:campaignId", element: <MoneyDonationPage /> },
-  { path: "/donar/pago", element: <PaymentSimulationPage /> },
-  { path: "/donar/comprobante/:donationId", element: <DemoReceiptPage /> },
+  { path: "/donar/pago", element: <CheckoutPage /> },
+  { path: "/donar/comprobante/:donationId", element: <ReceiptPage /> },
   { path: "/donar/productos/:sourceId", element: <DonationProductRoute /> },
   { path: "/donar/productos", element: <DonationProductRoute /> },
   { path: "/mis-donaciones", element: <MyDonationsRoute /> },

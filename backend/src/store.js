@@ -87,11 +87,29 @@ async function syncRelationalTables(connection, previous, next) {
 }
 
 const parseData = data => typeof data === 'string' ? JSON.parse(data) : data;
+// Las credenciales y los permisos siempre se leen de users, incluso con una instantánea.
+const userColumns = 'id,email,name,first_name,last_name,phone,role,role_label,password_hash,status,data';
+function account(row) {
+  const { data, first_name, last_name, role_label, password_hash, ...fields } = row;
+  return { ...parseData(data), ...fields, firstName: first_name, lastName: last_name,
+    roleLabel: role_label, passwordHash: password_hash };
+}
+
+async function readState(connection, rows) {
+  const state = rows.length ? parseData(rows[0].state_data) : await loadRelationalTables(connection);
+  const [users] = await connection.query('SELECT ' + userColumns + ' FROM users');
+  const accounts = new Map(users.map(row => [row.id, account(row)]));
+  // No descartar silenciosamente usuarios si una importación fue incompleta.
+  if (state.users?.some(user => !accounts.has(user.id))) throw new Error('Faltan cuentas de la instantánea en users.');
+  state.users = [...accounts.values()];
+  return state;
+}
+
 async function loadRelationalTables(connection) {
   const query = async sql => (await connection.query(sql))[0];
   const state = { campaigns: [], ngoCampaigns: [], favorites: {} };
   const collections = {
-    users: 'users', organizations: 'organizations', productNeeds: 'product_needs',
+    organizations: 'organizations', productNeeds: 'product_needs',
     productDonations: 'product_donations', moneyDonations: 'money_donations',
     drafts: 'money_donation_drafts', attempts: 'payment_attempts',
     adminUsers: 'admin_users', reports: 'moderation_reports', history: 'admin_history',
@@ -143,6 +161,7 @@ export function createStore(file = resolve('data/db.json')) {
   return {
     get data() { return db; },
     ready: Promise.resolve(),
+    findAccount: email => db.users.find(user => user.email === email),
     // Transacción síncrona: una escritura no intercala cambios con otra petición.
     // Se confirma en memoria solo después de persistir correctamente.
     change(fn) { const next = structuredClone(db); const result = fn(next); persist(next); db = next; return result; },
@@ -180,7 +199,7 @@ export function createMysqlStore(options = {}) {
       await connection.beginTransaction();
       try {
         const [rows] = await connection.execute(selectState);
-        db = rows.length ? parseData(rows[0].state_data) : await loadRelationalTables(connection);
+        db = await readState(connection, rows);
       } finally {
         await connection.rollback();
       }
@@ -195,6 +214,10 @@ export function createMysqlStore(options = {}) {
       return db;
     },
     ready,
+    async findAccount(email) {
+      const [rows] = await pool.execute('SELECT ' + userColumns + ' FROM users WHERE email = ?', [email]);
+      return rows.length ? account(rows[0]) : null;
+    },
     change(fn) {
       const operation = writes.then(async () => {
         await ready;
@@ -203,7 +226,7 @@ export function createMysqlStore(options = {}) {
         try {
           await connection.beginTransaction();
           const [rows] = await connection.execute(selectState + ' FOR UPDATE');
-          const previous = rows.length ? parseData(rows[0].state_data) : await loadRelationalTables(connection);
+          const previous = await readState(connection, rows);
           next = structuredClone(previous);
           result = fn(next);
           await syncRelationalTables(connection, previous, next);

@@ -15,8 +15,8 @@ export default function MyDonationsPage({ donations, onCancel }) {
   const [pendingCancel, setPendingCancel] = useState(null)
   const [notice, setNotice] = useState("")
 
-  const confirmCancel = (donationId) => {
-    onCancel(donationId)
+  const confirmCancel = async (donationId) => {
+    if (!await onCancel(donationId)) return
     setPendingCancel(null)
   }
 
@@ -26,9 +26,9 @@ export default function MyDonationsPage({ donations, onCancel }) {
       <main>
         <section className="my-donations-hero">
           <div className="container">
-            <Badge tone="accent">Actividad de esta sesión</Badge>
+            <Badge tone="accent">Actividad de tu cuenta</Badge>
             <h1>Mis donaciones de productos</h1>
-            <p>Consulta tus ofrecimientos y su estado. Los registros nuevos solo se conservarán mientras permanezcas en esta sesión.</p>
+            <p>Consulta tus ofrecimientos y su estado.</p>
           </div>
         </section>
         <section className="my-donations">

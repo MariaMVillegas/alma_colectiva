@@ -1,339 +1,165 @@
-import { createContext, useContext, useMemo, useState } from "react"
-import { demoAccounts, roleLabels } from "../data/auth"
-import { initialProductDonations } from "../data/donations"
-import { demoMoneyDonations } from "../data/donor"
-import { demoNgoData } from "../data/ngo"
-import { demoAdminUsers, demoModerationReports, demoOrganizations } from "../data/admin"
+import { createContext, useContext, useEffect, useRef, useState } from "react"
+import { api, authenticate, disconnect, session } from "../checkout"
 
 const AuthContext = createContext(null)
+export const useAuth = () => useContext(AuthContext)
+export const useOptionalAuth = useAuth
+const empty = {
+  user: null, productDonations: [], moneyDonations: [], favoriteCampaignIds: [],
+  ngoCampaignsByOrganization: {}, ngoProductsByOrganization: {}, adminOrganizations: [],
+  adminUsers: [], adminReports: [], adminHistory: [], monthlyEvolution: [], productDistribution: [],
+}
+
+async function accountData(user) {
+  if (!user) return empty
+  if (user.role === "donor") {
+    const dashboard = await api("/me/dashboard")
+    return { ...empty, ...dashboard }
+  }
+  if (user.role === "ngo") {
+    const dashboard = await api("/ngo/dashboard")
+    return {
+      ...empty, user: { ...user, verificationStatus: dashboard.organization.status },
+      moneyDonations: dashboard.moneyDonations.map(d => ({ ...d, donor: d.donorName || d.donor, method: d.paymentMethod || d.method })),
+      monthlyEvolution: dashboard.monthlyEvolution,
+      ngoCampaignsByOrganization: { [user.id]: dashboard.campaigns },
+      ngoProductsByOrganization: { [user.id]: dashboard.products },
+    }
+  }
+  const [dashboard, donations] = await Promise.all([api("/admin/dashboard"), api("/admin/donations")])
+  return {
+    ...empty, user, monthlyEvolution: dashboard.monthlyEvolution, productDistribution: dashboard.productDistribution,
+    adminOrganizations: dashboard.organizations, adminUsers: dashboard.users,
+    adminReports: dashboard.reports, adminHistory: dashboard.history,
+    ngoCampaignsByOrganization: Object.groupBy(dashboard.campaigns, campaign => campaign.organizationId),
+    moneyDonations: donations.filter(item => item.donationType === "money"),
+    productDonations: donations.filter(item => item.donationType === "product"),
+  }
+}
+
+async function publicData() {
+  const [campaigns, productNeeds, organizations] = await Promise.all([
+    api("/campaigns"), api("/product-needs"), api("/organizations"),
+  ])
+  return {
+    campaignCatalog: campaigns.filter(item => !item.ngoManaged),
+    publicNgoCampaigns: campaigns.filter(item => item.ngoManaged),
+    productNeeds,
+    organizations: organizations.map(org => ({
+      ...org, focus: org.category, initials: org.name.split(" ").slice(0, 2).map(word => word[0]).join(""),
+    })),
+    progress: Object.fromEntries(campaigns.map(item => [item.id, item.testRaised || 0])),
+  }
+}
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(null)
-  const [productDonations, setProductDonations] = useState(initialProductDonations)
-  const [favoriteCampaignIds, setFavoriteCampaignIds] = useState(["aulas-abiertas", "raices-verdes"])
+  const [catalog, setCatalog] = useState(null)
+  const [data, setData] = useState(empty)
+  const [error, setError] = useState("")
   const [moneyDonationDraft, setMoneyDonationDraft] = useState(null)
-  const [moneyDonations, setMoneyDonations] = useState(demoMoneyDonations)
-  const [paymentAttempt, setPaymentAttempt] = useState(null)
-  const [ngoCampaignsByOrganization, setNgoCampaignsByOrganization] = useState(() =>
-    Object.fromEntries(Object.entries(demoNgoData).map(([id, data]) => [id, data.campaigns])),
-  )
-  const [ngoProductsByOrganization, setNgoProductsByOrganization] = useState(() =>
-    Object.fromEntries(Object.entries(demoNgoData).map(([id, data]) => [id, data.products])),
-  )
-  const [adminOrganizations, setAdminOrganizations] = useState(demoOrganizations)
-  const [adminUsers, setAdminUsers] = useState(demoAdminUsers)
-  const [adminReports, setAdminReports] = useState(demoModerationReports)
-  const [adminHistory, setAdminHistory] = useState([])
+  const version = useRef(0)
 
-  const login = (email, password) => {
-    const normalizedEmail = email.trim().toLowerCase().replace(/@demo\.pe$/, "@almacolectiva.example")
-    const account = demoAccounts.find(
-      (item) => item.email === normalizedEmail && (item.password === password || password === "AlmaDemo1"),
-    )
-    if (!account) return null
-    if (adminUsers.find((item) => item.id === account.id)?.status === "Inactivo") return null
-    const { password: _password, ...safeAccount } = account
-    setUser(safeAccount)
-    return safeAccount
+  function reset() {
+    version.current++
+    setData(empty)
+    setMoneyDonationDraft(null)
   }
 
-  const quickLogin = (role) => {
-    const account = demoAccounts.find((item) => item.role === role)
-    if (!account) return null
-    if (adminUsers.find((item) => item.id === account.id)?.status === "Inactivo") return null
-    const { password: _password, ...safeAccount } = account
-    setUser(safeAccount)
-    return safeAccount
+  async function refresh() {
+    const id = ++version.current
+    const user = session() ? await api("/auth/me") : null
+    const [next, publicLists] = await Promise.all([accountData(user), publicData()])
+    if (id !== version.current) return
+    setCatalog(publicLists)
+    setData(next)
+    setError("")
   }
 
-  const registerDonor = ({ name, lastName, email }) => {
-    const account = {
-      id: `donor-${Date.now()}`,
-      email: email.trim(),
-      name: `${name.trim()} ${lastName.trim()}`,
-      firstName: name.trim(),
-      lastName: lastName.trim(),
-      phone: "",
-      role: "donor",
-      roleLabel: roleLabels.donor,
-      isSessionRegistration: true,
+  useEffect(() => {
+    function load() {
+      refresh().catch(cause => {
+        if (cause.status === 401) {
+          reset()
+          publicData().then(setCatalog).catch(e => setError(e.message))
+        }
+        setError(cause.message)
+      })
     }
-    setUser(account)
-    setMoneyDonations([])
-    setAdminUsers((current) => [{
-      id: account.id,
-      name: account.name,
-      email: account.email,
-      role: "Donante",
-      registeredAt: new Intl.DateTimeFormat("es-PE", { day: "numeric", month: "long", year: "numeric" }).format(new Date()),
-      status: "Activo",
-    }, ...current])
-    return account
-  }
-
-  const registerNgo = ({
-    organizationName,
-    institutionalEmail,
-    description,
-    category,
-    department,
-    district,
-    address,
-    phone,
-    representativeName,
-  }) => {
-    const account = {
-      id: `ngo-${Date.now()}`,
-      email: institutionalEmail.trim(),
-      name: organizationName.trim(),
-      description: description.trim(),
-      category,
-      location: `${district.trim()}, ${department}`,
-      address: address.trim(),
-      contactName: representativeName.trim(),
-      phone: phone.trim(),
-      logo: "",
-      role: "ngo",
-      roleLabel: roleLabels.ngo,
-      verificationStatus: "Pendiente de verificación",
-      isSessionRegistration: true,
+    load()
+    window.addEventListener("session-ended", reset)
+    window.addEventListener("checkout-updated", load)
+    window.addEventListener("focus", load)
+    return () => {
+      version.current++
+      window.removeEventListener("session-ended", reset)
+      window.removeEventListener("checkout-updated", load)
+      window.removeEventListener("focus", load)
     }
-    setUser(account)
-    setNgoCampaignsByOrganization((current) => ({ ...current, [account.id]: [] }))
-    setNgoProductsByOrganization((current) => ({ ...current, [account.id]: [] }))
-    setAdminOrganizations((current) => [{
-      id: account.id,
-      name: account.name,
-      category: account.category,
-      location: account.location,
-      email: account.email,
-      phone: account.phone,
-      representative: account.contactName,
-      description: account.description,
-      registeredAt: new Intl.DateTimeFormat("es-PE", { day: "numeric", month: "long", year: "numeric" }).format(new Date()),
-      status: "Pendiente de verificación",
-    }, ...current])
-    setAdminUsers((current) => [{
-      id: `representative-${account.id}`,
-      organizationId: account.id,
-      name: account.contactName,
-      email: account.email,
-      role: "Representante ONG",
-      registeredAt: new Intl.DateTimeFormat("es-PE", { day: "numeric", month: "long", year: "numeric" }).format(new Date()),
-      status: "En revisión",
-    }, ...current])
-    return account
+  }, [])
+
+  async function signIn(path, fields) {
+    const user = await authenticate(path, fields)
+    const id = ++version.current
+    setData({ ...empty, user })
+    setError("")
+    try {
+      const account = await accountData(user)
+      if (id === version.current) setData(account)
+    } catch (cause) {
+      setError("Cuenta autenticada. No se pudo cargar el panel. " + cause.message)
+    }
+    return user
   }
 
-  const addProductDonation = (donation) => {
-    setProductDonations((current) => [donation, ...current])
+  function logout() {
+    reset()
+    disconnect()?.catch(() => setError("La sesión se cerró en este navegador. El servidor no confirmó el cierre."))
   }
 
-  const cancelProductDonation = (donationId) => {
-    setProductDonations((current) =>
-      current.map((donation) =>
-        donation.id === donationId && donation.status === "Pendiente de coordinación"
-          ? { ...donation, status: "Cancelado" }
-          : donation,
-      ),
-    )
-  }
-
-  const toggleFavoriteCampaign = (campaignId) => {
-    setFavoriteCampaignIds((current) =>
-      current.includes(campaignId)
-        ? current.filter((id) => id !== campaignId)
-        : [...current, campaignId],
-    )
-  }
-
-  const updateProfile = (profile) => {
-    setUser((current) => ({
-      ...current,
-      ...profile,
-      name: `${profile.firstName.trim()} ${profile.lastName.trim()}`,
-    }))
-  }
-
-  const updateNgoProfile = (profile) => {
-    setUser((current) => ({
-      ...current,
-      ...profile,
-      name: profile.organizationName.trim(),
-    }))
-  }
-
-  const registerDemoMoneyDonation = (donation) => {
-    setMoneyDonations((current) =>
-      current.some((item) => item.id === donation.id) ? current : [donation, ...current],
-    )
-  }
-
-  const saveNgoCampaign = (organizationId, campaign) => {
-    setNgoCampaignsByOrganization((current) => {
-      const campaigns = current[organizationId] || []
-      const exists = campaigns.some((item) => item.id === campaign.id)
-      return {
-        ...current,
-        [organizationId]: exists
-          ? campaigns.map((item) => item.id === campaign.id ? campaign : item)
-          : [campaign, ...campaigns],
+  async function save(path, body, method = "PATCH") {
+    setError("")
+    const token = session()?.token
+    try {
+      const saved = await api(path, body, method)
+      if (token !== session()?.token) return null
+      try {
+        await refresh()
+      } catch (cause) {
+        setError("Cambio guardado. No se pudo actualizar la vista. " + cause.message)
       }
-    })
+      return saved ?? true
+    } catch (cause) {
+      setError(cause.message)
+      return null
+    }
   }
 
-  const closeNgoCampaign = (organizationId, campaignId) => {
-    setNgoCampaignsByOrganization((current) => ({
-      ...current,
-      [organizationId]: (current[organizationId] || []).map((campaign) =>
-        campaign.id === campaignId ? { ...campaign, status: "Cerrada" } : campaign,
-      ),
-    }))
+  const profile = fields => save("/me/profile", fields)
+  const value = {
+    ...data, ...catalog, moneyDonations: data.moneyDonations.filter(item => !item.isTest),
+    moneyDonationDraft, setMoneyDonationDraft, logout,
+    login: (email, password) => signIn("/auth/login", { email: email.trim(), password }),
+    registerDonor: fields => signIn("/auth/register/donor", fields),
+    registerNgo: fields => signIn("/auth/register/ngo", fields),
+    updateProfile: profile, updateNgoProfile: profile,
+    addProductDonation: fields => save("/product-donations", fields, "POST"),
+    cancelProductDonation: id => save("/me/product-donations/" + id + "/cancel", {}),
+    toggleFavoriteCampaign: id => save("/me/favorites/" + id, {}, data.favoriteCampaignIds.includes(id) ? "DELETE" : "PUT"),
+    saveNgoCampaign: (_, campaign) => campaign.id
+      ? save("/ngo/campaigns/" + campaign.id, campaign, "PUT")
+      : save("/ngo/campaigns", campaign, "POST"),
+    closeNgoCampaign: (_, id) => save("/ngo/campaigns/" + id + "/close", {}),
+    updateNgoReceivedProduct: (_, id, changes) => save("/ngo/product-donations/" + id, changes),
+    reviewOrganization: (id, status, reason) => save("/admin/organizations/" + id, { status, reason }),
+    reviewCampaign: (_, id, status, reason) => save("/admin/campaigns/" + id, { status, reason }),
+    updateAdminUserStatus: (id, status) => save("/admin/users/" + id, { status }),
+    updateModerationReport: (id, status, note) => save("/admin/reports/" + id, { status, note }),
   }
-
-  const updateNgoReceivedProduct = (organizationId, productId, changes) => {
-    setNgoProductsByOrganization((current) => ({
-      ...current,
-      [organizationId]: (current[organizationId] || []).map((product) =>
-        product.id === productId ? { ...product, ...changes } : product,
-      ),
-    }))
-    setProductDonations((current) => current.map((product) => {
-      if (product.id !== productId) return product
-      const donorStatus = changes.status === "Recibido" ? "Entregado" : changes.status
-      return { ...product, ...changes, status: donorStatus || product.status }
-    }))
-  }
-
-  const addAdminHistory = (action, target, detail = "") => {
-    setAdminHistory((current) => [{
-      id: `history-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      date: new Intl.DateTimeFormat("es-PE", { dateStyle: "medium", timeStyle: "short" }).format(new Date()),
-      action,
-      target,
-      detail,
-      actor: "Administrador general",
-    }, ...current])
-  }
-
-  const reviewOrganization = (organizationId, status, reason) => {
-    const organization = adminOrganizations.find((item) => item.id === organizationId)
-    if (!organization) return
-    setAdminOrganizations((current) => current.map((item) => item.id === organizationId ? { ...item, status, reviewReason: reason } : item))
-    setAdminUsers((current) => current.map((item) =>
-      item.organizationId === organizationId && item.status === "En revisión"
-        ? { ...item, status: status === "Verificada" ? "Activo" : "Inactivo" }
-        : item,
-    ))
-    setNgoCampaignsByOrganization((current) => Object.fromEntries(Object.entries(current).map(([id, campaigns]) => [
-      id,
-      campaigns.map((campaign) => campaign.organization === organization.name ? { ...campaign, organizationVerified: status === "Verificada" } : campaign),
-    ])))
-    addAdminHistory(status === "Verificada" ? "ONG aprobada" : "ONG rechazada", organization.name, reason)
-  }
-
-  const reviewCampaign = (organizationId, campaignId, status, reason) => {
-    const target = (ngoCampaignsByOrganization[organizationId] || []).find((campaign) => campaign.id === campaignId)?.title || campaignId
-    setNgoCampaignsByOrganization((current) => ({
-      ...current,
-      [organizationId]: (current[organizationId] || []).map((campaign) => {
-        if (campaign.id !== campaignId) return campaign
-        return { ...campaign, status, reviewReason: reason }
-      }),
-    }))
-    addAdminHistory(`Campaña: ${status.toLowerCase()}`, target, reason)
-  }
-
-  const updateAdminUserStatus = (userId, status) => {
-    const account = adminUsers.find((item) => item.id === userId)
-    if (!account || account.isPrimaryAdmin) return
-    setAdminUsers((current) => current.map((item) => item.id === userId ? { ...item, status } : item))
-    addAdminHistory(`Cuenta ${status === "Activo" ? "activada" : "desactivada"}`, account.name)
-  }
-
-  const updateModerationReport = (reportId, status, note) => {
-    const report = adminReports.find((item) => item.id === reportId)
-    if (!report) return
-    setAdminReports((current) => current.map((item) => item.id === reportId ? { ...item, status, note } : item))
-    addAdminHistory(`Incidencia: ${status.toLowerCase()}`, report.target, note)
-  }
-
-  const publicNgoCampaigns = useMemo(
-    () => Object.values(ngoCampaignsByOrganization)
-      .flat()
-      .filter((campaign) => campaign.status === "Publicada" && campaign.organizationVerified)
-      .map((campaign) => ({
-        id: campaign.id,
-        title: campaign.title,
-        description: campaign.description,
-        category: campaign.category,
-        organization: campaign.organization,
-        location: campaign.location,
-        image: campaign.image,
-        alt: campaign.imageAlt || campaign.title,
-        type: campaign.type === "Productos" ? "Productos" : "Dinero",
-        status: "Activa",
-        publishedAt: campaign.startDate,
-        goal: Number(campaign.goal) || 0,
-        raised: Number(campaign.raised) || 0,
-        requestedItems: campaign.products.map((product) => ({
-          name: product.name,
-          needed: Number(product.required),
-          received: Number(product.received) || 0,
-        })),
-        ngoManaged: true,
-      })),
-    [ngoCampaignsByOrganization],
-  )
-
-  const value = useMemo(
-    () => ({
-      user,
-      productDonations,
-      favoriteCampaignIds,
-      moneyDonationDraft,
-      moneyDonations,
-      paymentAttempt,
-      ngoCampaignsByOrganization,
-      ngoProductsByOrganization,
-      publicNgoCampaigns,
-      adminOrganizations,
-      adminUsers,
-      adminReports,
-      adminHistory,
-      login,
-      quickLogin,
-      registerDonor,
-      registerNgo,
-      logout: () => setUser(null),
-      addProductDonation,
-      cancelProductDonation,
-      toggleFavoriteCampaign,
-      updateProfile,
-      updateNgoProfile,
-      setMoneyDonationDraft,
-      registerDemoMoneyDonation,
-      setPaymentAttempt,
-      saveNgoCampaign,
-      closeNgoCampaign,
-      updateNgoReceivedProduct,
-      reviewOrganization,
-      reviewCampaign,
-      updateAdminUserStatus,
-      updateModerationReport,
-    }),
-    [user, productDonations, favoriteCampaignIds, moneyDonationDraft, moneyDonations, paymentAttempt, ngoCampaignsByOrganization, ngoProductsByOrganization, publicNgoCampaigns, adminOrganizations, adminUsers, adminReports, adminHistory],
-  )
-
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
-}
-
-export function useAuth() {
-  const context = useContext(AuthContext)
-  if (!context) throw new Error("useAuth debe utilizarse dentro de AuthProvider")
-  return context
-}
-
-export function useOptionalAuth() {
-  return useContext(AuthContext)
+  if (!catalog) return <main className="container" role="status">{error || "Cargando…"}
+    {error && <button className="button button--primary" onClick={() => window.location.reload()}>Reintentar</button>}
+  </main>
+  return <AuthContext.Provider value={value}>
+    {children}
+    {error && <div className="toast" role="alert">{error}<button onClick={() => setError("")} aria-label="Cerrar">×</button></div>}
+  </AuthContext.Provider>
 }

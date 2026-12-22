@@ -1,9 +1,9 @@
+import CheckoutHistory from "../components/CheckoutHistory"
 import { useRef, useState } from "react"
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom"
 import Brand from "../components/Brand"
 import { Badge, Button, Card, Field, Select, Textarea } from "../components/ui"
 import { useAuth } from "../auth/AuthContext"
-import { demoNgoData } from "../data/ngo"
 import { formatPEN } from "../utils/currency"
 import { prepareLogo } from "../utils/prepareLogo"
 import NgoCampaignManagement from "./NgoCampaignManagement"
@@ -18,7 +18,6 @@ const views = [
   { id: "perfil", label: "Perfil de la ONG", icon: "user" },
 ]
 
-const emptyData = { campaigns: [], moneyDonations: [], products: [], monthlyEvolution: [] }
 const statusTone = {
   Publicada: "success",
   Cerrada: "neutral",
@@ -118,7 +117,7 @@ function SummaryView({ data }) {
   return (
     <>
       <section>
-        <div className="ngo-section-heading"><div><span className="eyebrow">Resumen institucional</span><h2>El impacto de tu organización</h2><p>Consulta los aportes y campañas de tu organización en esta sesión.</p></div></div>
+        <div className="ngo-section-heading"><div><span className="eyebrow">Resumen institucional</span><h2>El impacto de tu organización</h2><p>Consulta los aportes y campañas de tu organización.</p></div></div>
         <div className="ngo-stats">
           <NgoSummaryCard detail="Campañas publicadas" icon="campaign" label="Campañas activas" value={data.campaigns.filter((item) => item.status === "Publicada").length} />
           <NgoSummaryCard detail="Importe registrado" icon="money" label="Total recaudado" value={formatPEN(totalRaised)} />
@@ -206,7 +205,7 @@ function NgoProfileView({ user, onSave }) {
     }
   }
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault()
     if (logoProcessing) return
     const nextErrors = {}
@@ -221,19 +220,19 @@ function NgoProfileView({ user, onSave }) {
     else if (!/^[0-9+()\s-]{7,18}$/.test(values.phone)) nextErrors.phone = "Introduce un teléfono válido."
     setErrors({ ...nextErrors, logo: errors.logo })
     if (Object.keys(nextErrors).length) return
-    onSave(values)
-    setMessage("El perfil se actualizó correctamente durante esta sesión.")
+    if (!await onSave(values)) return
+    setMessage("El perfil se actualizó correctamente.")
   }
 
   return (
     <section className="ngo-profile-view">
-      <div className="ngo-section-heading"><div><span className="eyebrow">Información institucional</span><h2>Perfil de la ONG</h2><p>Edita los datos visibles durante esta sesión.</p></div></div>
+      <div className="ngo-section-heading"><div><span className="eyebrow">Información institucional</span><h2>Perfil de la ONG</h2><p>Edita los datos visibles.</p></div></div>
       <form className="ngo-profile-form" noValidate onSubmit={submit}>
         <div className="ngo-logo-editor">
           <div>{values.logo && values.logo !== failedLogo ? <img alt="Logotipo de la organización" onError={() => setFailedLogo(values.logo)} src={values.logo} /> : <span>{values.organizationName.slice(0, 2).toUpperCase()}</span>}</div>
           <label>
             <strong>Logotipo de la ONG</strong>
-            <small id="ngo-logo-help">Las imágenes grandes se reducen automáticamente. Solo para esta sesión.</small>
+            <small id="ngo-logo-help">Las imágenes grandes se reducen automáticamente.</small>
             <input accept="image/*" aria-describedby={errors.logo ? "ngo-logo-help ngo-logo-error" : "ngo-logo-help"} aria-invalid={Boolean(errors.logo)} onChange={loadLogo} type="file" />
           </label>
           {logoProcessing && <span className="field__help" role="status">Preparando la imagen…</span>}
@@ -256,30 +255,18 @@ function NgoProfileView({ user, onSave }) {
 }
 
 export default function NgoDashboard() {
-  const { user, logout, updateNgoProfile, moneyDonations, productDonations, ngoCampaignsByOrganization, ngoProductsByOrganization, saveNgoCampaign, closeNgoCampaign, updateNgoReceivedProduct } = useAuth()
+  const { user, logout, updateNgoProfile, moneyDonations, monthlyEvolution, ngoCampaignsByOrganization, ngoProductsByOrganization, saveNgoCampaign, closeNgoCampaign, updateNgoReceivedProduct } = useAuth()
   const [searchParams, setSearchParams] = useSearchParams()
   const [notice, setNotice] = useState("")
   const navigate = useNavigate()
   if (!user) return <Navigate replace to="/iniciar-sesion" />
   if (user.role !== "ngo") return <Navigate replace to="/panel" />
 
-  const baseData = demoNgoData[user.id] || emptyData
-  const relatedMoney = moneyDonations.filter((item) => item.organization === user.name)
-  const relatedProducts = productDonations.filter((item) => item.destinationName === user.name)
   const data = {
-    ...baseData,
     campaigns: ngoCampaignsByOrganization[user.id] || [],
-    moneyDonations: [...relatedMoney, ...baseData.moneyDonations.filter((item) => !relatedMoney.some((related) => related.id === item.id))],
-    products: [
-      ...relatedProducts.map((item) => ({
-        id: item.id, name: item.productName, offeredQuantity: item.quantity, requested: item.quantity,
-        received: item.status === "Entregado" ? item.quantity : 0, receivedQuantity: item.status === "Entregado" ? item.quantity : undefined,
-        donor: item.donorName, campaign: item.destination?.startsWith("need:") ? item.destinationName : "Oferta directa",
-        date: item.createdAt, location: `${item.district}, ${item.province}, ${item.department}`, modality: item.modality,
-        status: item.status === "Entregado" ? "Recibido" : item.status, image: "",
-      })),
-      ...(ngoProductsByOrganization[user.id] || []).filter((item) => !relatedProducts.some((related) => related.id === item.id)),
-    ],
+    products: ngoProductsByOrganization[user.id] || [],
+    moneyDonations,
+    monthlyEvolution,
   }
   const activeView = views.some((view) => view.id === searchParams.get("vista")) ? searchParams.get("vista") : "resumen"
   const canPublish = user.verificationStatus === "Verificada"
@@ -309,6 +296,7 @@ export default function NgoDashboard() {
           <VerificationNotice status={user.verificationStatus} />
           {activeView === "resumen" && <SummaryView data={data} />}
           {activeView === "campanas" && <NgoCampaignManagement campaigns={data.campaigns} canPublish={canPublish} onClose={(campaignId) => closeNgoCampaign(user.id, campaignId)} onSave={(campaign) => saveNgoCampaign(user.id, campaign)} organization={user} />}
+          {activeView === "donaciones" && <CheckoutHistory />}
           {activeView === "donaciones" && <NgoDonationsReceived moneyDonations={data.moneyDonations} onUpdateProduct={(productId, changes) => updateNgoReceivedProduct(user.id, productId, changes)} products={data.products} />}
           {activeView === "productos" && <NgoDonationsReceived initialTab="products" moneyDonations={data.moneyDonations} onUpdateProduct={(productId, changes) => updateNgoReceivedProduct(user.id, productId, changes)} products={data.products} />}
           {activeView === "perfil" && <NgoProfileView onSave={updateNgoProfile} user={user} />}

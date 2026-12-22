@@ -1,8 +1,8 @@
+import { TestProgress } from "../components/CheckoutHistory"
 import { useEffect, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { Footer, Header } from "../components/Layout"
 import { Badge, Button, Card } from "../components/ui"
-import { campaignCatalog, campaignDetails, demoUpdates } from "../data/campaigns"
 import { formatPEN } from "../utils/currency"
 import { useAuth } from "../auth/AuthContext"
 import "../campaign-detail.css"
@@ -35,7 +35,7 @@ export default function CampaignDetailPage() {
   const { campaignId } = useParams()
   const navigate = useNavigate()
   const [notice, setNotice] = useState("")
-  const { publicNgoCampaigns } = useAuth()
+  const { campaignCatalog, publicNgoCampaigns } = useAuth()
   const allCampaigns = [...campaignCatalog, ...publicNgoCampaigns.filter((campaign) => !campaignCatalog.some((item) => item.id === campaign.id))]
   const campaign = allCampaigns.find((item) => item.id === campaignId)
 
@@ -67,7 +67,7 @@ export default function CampaignDetailPage() {
     )
   }
 
-  const detail = campaignDetails[campaign.id] || {
+  const detail = campaign.story ? campaign : {
     story: campaign.description,
     purpose: `Iniciativa gestionada por ${campaign.organization}.`,
     donationUse: campaign.type === "Productos" ? "Recepción y coordinación de los productos descritos en la campaña." : "Uso de los aportes según el objetivo descrito por la organización.",
@@ -173,11 +173,11 @@ export default function CampaignDetailPage() {
                 <span className="eyebrow">Actualizaciones</span>
                 <h2>Así avanza la campaña</h2>
                 <div className="updates-list">
-                  {demoUpdates.map((update) => (
+                  {(campaign.updates || [{ date: campaign.publishedAt, title: campaign.status, text: campaign.title }]).map((update) => (
                     <div key={update.title}>
                       <time>{update.date}</time>
                       <span aria-hidden="true" />
-                      <div><h3>{update.title}</h3><p>{update.text}</p><small>Publicación de ejemplo</small></div>
+                      <div><h3>{update.title}</h3><p>{update.text}</p><small>{campaign.organization}</small></div>
                     </div>
                   ))}
                 </div>
@@ -196,7 +196,8 @@ export default function CampaignDetailPage() {
                 </div>
                 <span>{progress}% completado</span>
               </div>
-              <p>No se procesará ningún pago ni envío desde el sitio.</p>
+              <TestProgress campaign={campaign} />
+              <p>Los aportes monetarios se realizan en el entorno de prueba de Mercado Pago.</p>
               <Button onClick={() => navigate(`/donar/dinero/${campaign.id}`)}>Donar dinero</Button>
               <Button onClick={() => navigate(`/donar/productos/${campaign.id}`)} variant="outline">Donar productos</Button>
               <div className="donation-panel__trust"><DetailIcon name="shield" /><span>Organización responsable<br /><strong>Información visible y trazable</strong></span></div>

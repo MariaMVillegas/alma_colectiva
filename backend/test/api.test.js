@@ -1,3 +1,6 @@
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { mercadoPago } from '../src/mercadopago.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
@@ -6,7 +9,7 @@ import { join } from 'node:path';
 import { once } from 'node:events';
 import { createApp } from '../src/app.js';
 import { createConnection } from 'mysql2/promise';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { mysqlOptions } from '../src/store.js';
 
 test('TLS valida el certificado y la identidad del servidor', () => {
@@ -46,8 +49,26 @@ test('API Alma Colectiva: flujos, permisos, CORS y persistencia', async t => {
     for (const statement of sql.match(/^INSERT IGNORE INTO [\s\S]*?;$/gm)) await connection.query(statement);
     await connection.query("INSERT INTO admin_history (id, data) VALUES ('imported', JSON_OBJECT('id','imported'))");
   }
+  const env = { MP_ACCESS_TOKEN: 'TEST-fixture', MP_WEBHOOK_SECRET: 'fixture', FRONTEND_URL: 'https://front.example' };
+  let order, payment, creates = 0;
+  const mp = mercadoPago({ env, request: async (url, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer TEST-fixture');
+    if (options.method === 'POST') {
+      creates++;
+      const body = JSON.parse(options.body);
+      assert.equal(url, 'https://api.mercadopago.com/v1/orders');
+      assert.equal(options.headers['X-Idempotency-Key'], draft.draftId.slice(6));
+      assert.equal(body.processing_mode, 'manual');
+      assert.equal(body.total_amount, '25.50');
+      assert.equal(body.config.online.success_url, env.FRONTEND_URL + '/donar/comprobante/' + draft.draftId);
+      order = { ...body, id: 'ORDTST123', currency: 'PEN', status: 'created', checkout_url: 'https://www.mercadopago.com.pe/checkout/v1/redirect?order_id=ORDTST123' };
+    } else if (url.endsWith('/payments/456')) return Response.json(payment);
+    else assert.equal(url, 'https://api.mercadopago.com/v1/orders/ORDTST123');
+    return Response.json(order);
+  } });
+  assert.equal(mercadoPago({ env: { ...env, MP_ACCESS_TOKEN: 'APP_USR-invalid' } }).enabled, false);
   async function start() {
-    app = createApp({dataFile, driver});
+    app = createApp({dataFile, driver, mp});
     await app.locals.ready;
     server = app.listen(0,'127.0.0.1');
     await once(server,'listening');
@@ -105,7 +126,7 @@ test('API Alma Colectiva: flujos, permisos, CORS y persistencia', async t => {
     ngo = await call('/auth/login','POST',{email:'ong@demo.pe',password:'AlmaDemo1'});
     admin = await call('/auth/login','POST',{email:'admin@demo.pe',password:'AlmaDemo1'});
     assert.equal(donor.user.passwordHash,undefined);
-    assert.equal((await call('/auth/forgot-password','POST',{email:'nadie@example.com'},undefined,202)).emailSent,false);
+    await call('/auth/forgot-password','POST',{email:'nadie@example.com'},undefined,501);
     await call('/auth/login','POST',{email:'donante@demo.pe',password:'wrong'},undefined,401);
     await call('/admin/users','GET',undefined,donor.token,403);
     await call('/me/dashboard','GET',undefined,undefined,401);
@@ -154,17 +175,66 @@ test('API Alma Colectiva: flujos, permisos, CORS y persistencia', async t => {
     const cancel = await call('/product-donations','POST',{...input,campaignId:undefined,campaignProductId:undefined,destination:'need:libros-biblioteca'},donor.token,201);
     assert.equal((await call(`/me/product-donations/${cancel.id}/cancel`,'PATCH',{},donor.token)).status,'Cancelado');
   });
-  await t.test('pagos simulados aprobado, pendiente, rechazado e idempotencia',async () => {
-    draft = await call('/money-donation-drafts','POST',{campaignId:campaign.id,amount:25.50,frequency:'Donación única'},donor.token,201);
-    const input = {draftId:draft.draftId,method:'wallet',walletAlias:'billetera-demo',academicConsent:true,testResult:'pending'};
-    await call('/payment-attempts','POST',input,donor.token,201);
-    await call('/payment-attempts','POST',{...input,testResult:'rejected'},donor.token,201);
-    assert.equal((await call(`/campaigns/${campaign.id}`)).raised,0);
-    await call('/payment-attempts','POST',{...input,testResult:'approved'},other.token,404);
-    const approved = await call('/payment-attempts','POST',{...input,testResult:'approved'},donor.token,201);
-    const repeated = await Promise.all(Array.from({length:4},()=>call('/payment-attempts','POST',{...input,testResult:'approved'},donor.token,201)));
-    assert.ok(repeated.every(r=>r.id===approved.id));
-    assert.equal((await call(`/campaigns/${campaign.id}`)).raised,25.5);
+  await t.test('Checkout Pro con respuestas de prueba: aprobado, pendiente, rechazado e idempotencia',async () => {
+    const draftInput = { campaignId:campaign.id, amount:25.50, frequency:'Donación única', requestId:'7d630956-8c1b-437d-9c52-60b8dfe87e02' };
+    draft = await call('/money-donation-drafts','POST',draftInput,donor.token,201);
+    assert.equal((await call('/money-donation-drafts','POST',draftInput,donor.token,201)).draftId, draft.draftId);
+    await call('/money-donation-drafts','POST',{ ...draftInput, amount:100 },donor.token,409);
+    const totals = async () => [
+      (await call('/me/dashboard','GET',undefined,donor.token)).totalDonated,
+      (await call('/admin/dashboard','GET',undefined,admin.token)).totalMoney,
+    ];
+    const before = await totals();
+    const input = { draftId: draft.draftId, testResult: 'approved' };
+    await call('/payment-attempts','POST',input,other.token,404);
+    const checkout = () => call('/payment-attempts','POST',input,donor.token,201);
+    const first = await checkout();
+    assert.equal(first.result, 'pending');
+    assert.equal((await checkout()).id, first.id);
+    assert.equal(creates, 1);
+    const verify = (expected = 200) => call('/checkout/' + draft.draftId + '/verify','POST',{},donor.token,expected);
+    const webhook = (id, valid = true) => {
+      const ts = Math.floor(Date.now()/1000);
+      const v1 = createHmac('sha256', valid ? env.MP_WEBHOOK_SECRET : 'invalid')
+        .update(`id:${id.toLowerCase()};request-id:request;ts:${ts};`).digest('hex');
+      return call('/mercadopago/webhook?data.id=' + id,'POST',{ status: 'approved' },null,valid ? 200 : 401,
+        { 'x-request-id':'request', 'x-signature':`ts=${ts},v1=${v1}` });
+    };
+    await webhook(order.id, false);
+    await webhook(order.id);
+    assert.equal((await verify()).result, 'pending');
+    order.status = 'failed';
+    assert.equal((await verify()).result, 'rejected');
+    Object.assign(order, { status:'processed', status_detail:'accredited', total_paid_amount:'12.50' });
+    await verify(409);
+    order.total_paid_amount = '25.50';
+    order.currency = 'USD';
+    await verify(409);
+    order.currency = 'PEN';
+    order.external_reference = 'wrong';
+    await verify(409);
+    order.external_reference = draft.draftId;
+    assert.equal((await call('/campaigns/' + campaign.id)).testRaised, undefined);
+    payment = { id:456, live_mode:false, external_reference:draft.draftId, currency_id:'PEN' };
+    await Promise.all([webhook(order.id), webhook('456'), verify(), verify()]);
+    const approved = await verify();
+    assert.equal(approved.result, 'approved');
+    const progress = await call('/campaigns/' + campaign.id);
+    assert.equal(progress.raised, 0);
+    assert.equal(progress.testRaised, 25.5);
+    assert.deepEqual(await totals(), before);
+    assert.equal((await call('/checkout/progress'))[campaign.id], 25.5);
+    for (const session of [admin, ngo, donor]) {
+      const records = await call('/checkout/history','GET',undefined,session.token);
+      assert.equal(records.filter(r => r.isTest && r.id === approved.id).length, 1);
+    }
+    assert.deepEqual(await call('/checkout/history','GET',undefined,other.token), []);
+    if (connection) {
+      for (const table of ['payment_attempts','money_donations']) {
+        const [rows] = await connection.execute('SELECT id FROM ' + table + ' WHERE id = ?', [approved.id]);
+        assert.equal(rows.length, 1);
+      }
+    }
     await call(`/payment-attempts/${approved.id}`,'GET',undefined,other.token,403);
     assert.equal((await call('/ngo/money-donations','GET',undefined,ngo.token)).filter(d=>d.id===approved.id).length,1);
     await call('/money-donation-drafts','POST',{campaignId:campaign.id,amount:0.001},donor.token,400);
@@ -181,6 +251,48 @@ test('API Alma Colectiva: flujos, permisos, CORS y persistencia', async t => {
     await call(`/ngo/campaigns/${campaign.id}/close`,'PATCH',{},ngo.token);
     await call('/money-donation-drafts','POST',{campaignId:campaign.id,amount:20},donor.token,404);
   });
+  const persistent = { email:'persist@example.org', password:'Test-only-909', name:'Cuenta', lastName:'Persistente' };
+  let previousUsers, accountId;
+  await t.test('registro, fila SQL, hash, cierre y nuevo acceso', async () => {
+    if (connection) previousUsers = (await connection.query('SELECT id, email, password_hash FROM users ORDER BY id'))[0];
+    const saved = await call('/auth/register/donor','POST',persistent,undefined,201);
+    accountId = saved.user.id;
+    assert.equal(saved.user.passwordHash, undefined);
+    if (connection) {
+      const [[row]] = await connection.execute('SELECT id,password_hash,data FROM users WHERE email = ?', [persistent.email]);
+      assert.equal(row.id, accountId);
+      assert.match(row.password_hash, /^[a-f0-9]{32}:[a-f0-9]{128}$/);
+      assert.ok(!JSON.stringify(row).includes(persistent.password));
+      const [[runtime]] = await connection.query('SELECT state_data FROM app_runtime_state WHERE state_id=1');
+      const state = typeof runtime.state_data === 'string' ? JSON.parse(runtime.state_data) : runtime.state_data;
+      assert.equal(state.users.find(u => u.id === row.id).passwordHash, row.password_hash);
+    }
+    await call('/auth/logout','POST',{},saved.token,204);
+    await call('/auth/me','GET',undefined,saved.token,401);
+    const logged = await call('/auth/login','POST',persistent);
+    assert.equal(logged.user.id, accountId);
+    await call('/me/profile','PATCH',{firstName:'Cambio'},logged.token);
+    await call('/me/favorites/aulas-abiertas','PUT',{},logged.token);
+    const org = await call('/auth/login','POST',{email:'newngo@example.com',password:'Password123'});
+    await call('/me/profile','PATCH',{description:'Perfil conservado'},org.token);
+  });
+  await t.test('edición de campaña y CRUD administrativo sobre registros nuevos', async () => {
+    const input = { title:'Nueva',description:'Prueba',category:'Educación',location:'Cusco',startDate:'2026-01-01',endDate:'2027-12-31',type:'Ambas',goal:50,products:[{name:'Libros',category:'Libros',required:1}],status:'Borrador' };
+    const created = await call('/ngo/campaigns','POST',input,ngo.token,201);
+    const path = '/ngo/campaigns/' + created.id;
+    const changed = await call(path,'PUT',{ ...input, title:'Editada' },ngo.token);
+    assert.equal(changed.title,'Editada');
+    for (const donationType of ['money','product']) {
+      const row = await call('/admin/donations','POST',{ donationType, campaignId:created.id, amount:10, productName:'Libros', quantity:1 },admin.token,201);
+      const target = '/admin/donations/' + donationType + '/' + row.id;
+      const field = donationType === 'money' ? 'amount' : 'quantity';
+      assert.equal((await call(target,'PUT',{[field]:2},admin.token))[field],2);
+      assert.ok((await call('/admin/donations','GET',undefined,admin.token)).some(d => d.id === row.id));
+      await call(target,'DELETE',undefined,admin.token);
+      assert.ok(!(await call('/admin/donations','GET',undefined,admin.token)).some(d => d.id === row.id));
+    }
+    await call(path,'DELETE',undefined,ngo.token,204);
+  });
   await t.test('JSON inválido, paneles y cierre de sesión',async () => {
     const r = await fetch(base+'/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:'{oops'}); assert.equal(r.status,400);
     for (const [p,token] of [['/me/dashboard',donor.token],['/ngo/dashboard',ngo.token],['/admin/dashboard',admin.token]]) await call(p,'GET',undefined,token);
@@ -192,8 +304,25 @@ test('API Alma Colectiva: flujos, permisos, CORS y persistencia', async t => {
     await start();
     base = `http://127.0.0.1:${server.address().port}/api`;
     ngo = await call('/auth/login','POST',{email:'ong@demo.pe',password:'AlmaDemo1'});
-    assert.equal((await call('/ngo/campaigns','GET',undefined,ngo.token)).find(c=>c.id===campaign.id).raised,25.5);
+    assert.equal((await call('/ngo/campaigns','GET',undefined,ngo.token)).find(c=>c.id===campaign.id).testRaised,25.5);
     assert.equal((await call('/ngo/product-donations','GET',undefined,ngo.token)).find(d=>d.id===donation.id).status,'Recibido');
+    const restored = await call('/auth/login','POST',persistent);
+    assert.equal(restored.user.id, accountId);
+    assert.equal(restored.user.firstName, 'Cambio');
+    assert.deepEqual(await call('/me/favorites','GET',undefined,restored.token),['aulas-abiertas']);
+    const previousNgo = await call('/auth/login','POST',{email:'newngo@example.com',password:'Password123'});
+    assert.equal(previousNgo.user.description,'Perfil conservado');
+    assert.equal(previousNgo.user.verificationStatus,'Verificada');
+    const previousAdmin = await call('/auth/login','POST',{email:'admin@demo.pe',password:'AlmaDemo1'});
+    assert.ok((await call('/admin/reports','GET',undefined,previousAdmin.token)).some(r => r.id === 'REP-031' && r.status === 'Resuelto'));
+    if (connection) {
+      const [all] = await connection.query('SELECT id,email,password_hash FROM users ORDER BY id');
+      assert.ok(previousUsers.every(old => all.some(row => row.id === old.id && row.email === old.email && row.password_hash === old.password_hash)));
+      const [[product]] = await connection.execute('SELECT received_quantity FROM campaign_products WHERE campaign_id=?',[campaign.id]);
+      assert.equal(Number(product.received_quantity),3);
+      const [[favorite]] = await connection.execute('SELECT campaign_id FROM user_favorites WHERE user_id=?',[accountId]);
+      assert.equal(favorite.campaign_id,'aulas-abiertas');
+    }
     const raw = connection ? (await connection.query('SELECT state_data FROM app_runtime_state'))[0][0].state_data : readFileSync(dataFile,'utf8');
     const db = typeof raw === 'string' ? JSON.parse(raw) : raw;
     assert.equal(db.users[0].password,undefined); assert.ok(db.users[0].passwordHash);
@@ -201,6 +330,36 @@ test('API Alma Colectiva: flujos, permisos, CORS y persistencia', async t => {
       assert.ok(db.history.some(row => row.id === 'imported'));
       const [rows] = await connection.query("SELECT actor FROM admin_history WHERE id = 'imported'");
       assert.equal(rows[0].actor, 'external');
+    }
+  });
+  if (connection) await t.test('dos procesos Node consecutivos con la misma base de pruebas', async () => {
+    const fields = { name:'Prueba', lastName:'Proceso', email:'restart@example.org', password:'Local-test-987' };
+    let id;
+    for (const path of ['/auth/register/donor', '/auth/login']) {
+      const serverProcess = spawn(process.execPath, [fileURLToPath(new URL('../src/server.js', import.meta.url))], {
+        windowsHide:true, stdio:['ignore','pipe','ignore'],
+        env:{ ...process.env, NODE_ENV:'production', HOST:'127.0.0.1', PORT:'0', DB_DRIVER:'mysql', DB_NAME:database },
+      });
+      try {
+        const [line] = await once(serverProcess.stdout, 'data', { signal:AbortSignal.timeout(12000) });
+        const port = line.toString().match(/127\.0\.0\.1:(\d+)/)[1];
+        const url = 'http://127.0.0.1:' + port + '/api';
+        const response = await fetch(url + path, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(fields) });
+        assert.equal(response.status, id ? 200 : 201);
+        const result = await response.json();
+        if (id) assert.equal(result.user.id,id);
+        id = result.user.id;
+        const [[row]] = await connection.execute('SELECT id FROM users WHERE email=?',[fields.email]);
+        assert.equal(row.id,id);
+        const logout = await fetch(url + '/auth/logout',{ method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer ' + result.token},body:'{}' });
+        assert.equal(logout.status,204);
+      } finally {
+        if (serverProcess.pid && serverProcess.exitCode === null) {
+          const closed = once(serverProcess,'exit');
+          serverProcess.kill();
+          await closed;
+        }
+      }
     }
   });
 });

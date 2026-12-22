@@ -1,9 +1,10 @@
+import { useAuth } from "../auth/AuthContext"
 import { useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import ProductNeedCard from "../components/ProductNeedCard"
 import { Footer, Header } from "../components/Layout"
 import { Badge, Button, Field, Select } from "../components/ui"
-import { productFilters, productNeeds } from "../data/products"
+import { productFilters } from "../data/products"
 import "../products.css"
 
 const emptyFilters = { search: "", category: "", condition: "", urgency: "" }
@@ -19,6 +20,7 @@ function ProductFilterSelect({ label, name, options, value, onChange }) {
 }
 
 export default function ProductsPage() {
+  const { productNeeds } = useAuth()
   const [draft, setDraft] = useState(emptyFilters)
   const [applied, setApplied] = useState(emptyFilters)
   const [sort, setSort] = useState("urgency")
@@ -50,7 +52,7 @@ export default function ProductsPage() {
         }
         return urgencyOrder[second.urgency] - urgencyOrder[first.urgency]
       })
-  }, [applied, sort])
+  }, [applied, sort, productNeeds])
 
   const updateDraft = (event) => {
     const { name, value } = event.target

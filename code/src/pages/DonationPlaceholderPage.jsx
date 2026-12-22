@@ -1,12 +1,12 @@
+import { useAuth } from "../auth/AuthContext"
 import { useEffect, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import { Footer, Header } from "../components/Layout"
 import { Badge, Button } from "../components/ui"
-import { campaignCatalog } from "../data/campaigns"
-import { productNeeds } from "../data/products"
 import "../campaign-detail.css"
 
 export default function DonationPlaceholderPage({ type }) {
+  const { campaignCatalog, productNeeds } = useAuth()
   const { campaignId } = useParams()
   const [notice, setNotice] = useState("")
   const campaign = campaignCatalog.find((item) => item.id === campaignId)

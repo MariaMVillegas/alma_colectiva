@@ -12,7 +12,7 @@ try {
   process.exit(1);
 }
 
-const server = app.listen(port, host, () => console.log(`Alma Colectiva API: http://${host}:${port}/api/health · persistencia ${process.env.DB_DRIVER || 'json'}`));
+const server = app.listen(port, host, () => console.log(`Alma Colectiva API: http://${host}:${server.address().port}/api/health · persistencia ${process.env.DB_DRIVER || 'json'}`));
 server.on('error', error => {
   console.error(error.code === 'EADDRINUSE' ? `El puerto ${port} está ocupado. Cambia PORT en .env.` : error.message);
   process.exitCode = 1;

@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom"
 import CampaignCatalogCard from "../components/CampaignCatalogCard"
 import { Footer, Header } from "../components/Layout"
 import { Badge, Button, Field, Select } from "../components/ui"
-import { campaignCatalog, campaignFilters } from "../data/campaigns"
+import { campaignFilters } from "../data/campaigns"
 import { useAuth } from "../auth/AuthContext"
 import "../campaigns.css"
 
@@ -41,8 +41,8 @@ export default function CampaignsPage() {
   const [sort, setSort] = useState("recent")
   const [notice, setNotice] = useState("")
   const navigate = useNavigate()
-  const { publicNgoCampaigns } = useAuth()
-  const allCampaigns = useMemo(() => [...campaignCatalog, ...publicNgoCampaigns.filter((campaign) => !campaignCatalog.some((item) => item.id === campaign.id))], [publicNgoCampaigns])
+  const { campaignCatalog, publicNgoCampaigns } = useAuth()
+  const allCampaigns = useMemo(() => [...campaignCatalog, ...publicNgoCampaigns.filter((campaign) => !campaignCatalog.some((item) => item.id === campaign.id))], [campaignCatalog, publicNgoCampaigns])
   const availableFilters = useMemo(() => ({
     categories: [...new Set([...campaignFilters.categories, ...allCampaigns.map((campaign) => campaign.category)])],
     locations: [...new Set([...campaignFilters.locations, ...allCampaigns.map((campaign) => campaign.location)])],

@@ -1,10 +1,9 @@
+import CheckoutHistory from "../components/CheckoutHistory"
 import { useState } from "react"
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom"
 import Brand from "../components/Brand"
 import { Badge, Button, Card, Field, Select } from "../components/ui"
 import { useAuth } from "../auth/AuthContext"
-import { campaignCatalog } from "../data/campaigns"
-import { productNeeds } from "../data/products"
 import { formatPEN } from "../utils/currency"
 import "../donor-dashboard.css"
 
@@ -136,10 +135,11 @@ function MoneyDonationsView({ donations }) {
 }
 
 function ProductDonationsView({ donations }) {
+  const { productNeeds } = useAuth()
   return (
     <section className="donor-view">
       <div className="donor-view__heading donor-view__heading--actions">
-        <div><span className="eyebrow">Aportes materiales</span><h2>Mis productos ofrecidos</h2><p>Los nuevos registros se incorporan aquí durante esta sesión.</p></div>
+        <div><span className="eyebrow">Aportes materiales</span><h2>Mis productos ofrecidos</h2><p>Los nuevos registros se incorporan aquí.</p></div>
         <Button to="/donar/productos">Ofrecer un producto</Button>
       </div>
       {donations.length ? (
@@ -148,7 +148,7 @@ function ProductDonationsView({ donations }) {
             const image = productNeeds[index % productNeeds.length]
             return (
               <Card className="donor-product" key={donation.id}>
-                <img alt="" src={image.image} />
+                <img alt="" src={image?.image} />
                 <div className="donor-product__body">
                   <div><span>{donation.createdAt}</span><Badge tone={productStatusTone[donation.status]}>{donation.status}</Badge></div>
                   <h3>{donation.productName}</h3>
@@ -184,11 +184,13 @@ function FavoriteButton({ campaign, isFavorite, onToggle }) {
 }
 
 function FavoritesView({ favoriteIds, onToggle }) {
+  const { campaignCatalog: base, publicNgoCampaigns } = useAuth()
+  const campaignCatalog = [...base, ...publicNgoCampaigns]
   const favorites = campaignCatalog.filter((campaign) => favoriteIds.includes(campaign.id))
   return (
     <section className="donor-view">
       <div className="donor-view__heading donor-view__heading--actions">
-        <div><span className="eyebrow">Tu selección</span><h2>Campañas favoritas</h2><p>Guarda iniciativas para volver a ellas fácilmente durante esta sesión.</p></div>
+        <div><span className="eyebrow">Tu selección</span><h2>Campañas favoritas</h2><p>Guarda iniciativas para volver a ellas fácilmente.</p></div>
         <Button to="/campanas" variant="outline">Explorar campañas</Button>
       </div>
       {favorites.length ? (
@@ -231,7 +233,7 @@ function ProfileView({ user, onSave }) {
     setMessage("")
   }
 
-  const submit = (event) => {
+  const submit = async (event) => {
     event.preventDefault()
     const nextErrors = {}
     if (!values.firstName.trim()) nextErrors.firstName = "Indica tu nombre."
@@ -244,13 +246,13 @@ function ProfileView({ user, onSave }) {
       setMessage("")
       return
     }
-    onSave(values)
-    setMessage("Tus datos se actualizaron correctamente durante esta sesión.")
+    if (!await onSave(values)) return
+    setMessage("Tus datos se actualizaron correctamente.")
   }
 
   return (
     <section className="donor-view donor-profile-view">
-      <div className="donor-view__heading"><div><span className="eyebrow">Datos personales</span><h2>Mi perfil</h2><p>Consulta y actualiza la información visible en tu sesión.</p></div></div>
+      <div className="donor-view__heading"><div><span className="eyebrow">Datos personales</span><h2>Mi perfil</h2><p>Consulta y actualiza la información de tu cuenta.</p></div></div>
       <form className="donor-profile-form" noValidate onSubmit={submit}>
         <div className="donor-profile-form__avatar">{values.firstName.slice(0, 1)}{values.lastName.slice(0, 1)}</div>
         {message && <div aria-live="polite" className="profile-success" role="status">{message}</div>}
@@ -261,7 +263,7 @@ function ProfileView({ user, onSave }) {
           <Field error={errors.phone} hint="Opcional" label="Teléfono" name="phone" onChange={update} type="tel" value={values.phone} />
         </div>
         <div className="donor-profile-form__actions"><Button type="submit">Guardar cambios</Button></div>
-        <p>Los cambios se conservan solo mientras permanezcas en esta sesión. No se envían a un servidor.</p>
+        <p>Los cambios se guardan en tu cuenta.</p>
       </form>
     </section>
   )
@@ -310,6 +312,8 @@ function RecentActivity({ products, moneyDonations }) {
 }
 
 function Overview({ favoriteIds, moneyDonations, products, onToggle }) {
+  const { campaignCatalog: base, publicNgoCampaigns } = useAuth()
+  const campaignCatalog = [...base, ...publicNgoCampaigns]
   const total = moneyDonations.reduce((sum, donation) => sum + donation.amount, 0)
   const supportedCampaigns = new Set(moneyDonations.map((donation) => donation.campaignId)).size
   const firstFavorite = campaignCatalog.find((campaign) => favoriteIds.includes(campaign.id))
@@ -317,11 +321,11 @@ function Overview({ favoriteIds, moneyDonations, products, onToggle }) {
   return (
     <>
       <section className="donor-view">
-        <div className="donor-view__heading"><div><span className="eyebrow">Resumen de la sesión</span><h2>Tu impacto en un vistazo</h2><p>Los importes corresponden a los registros de esta sesión, no a cobros.</p></div></div>
+        <div className="donor-view__heading"><div><span className="eyebrow">Resumen de tu cuenta</span><h2>Tu impacto en un vistazo</h2><p>Los importes corresponden a los registros de tu cuenta, no a cobros.</p></div></div>
         <div className="donor-stats">
           <SummaryCard detail="Importe registrado" icon="money" label="Dinero donado" value={formatPEN(total)} />
           <SummaryCard detail="Aportes registrados" icon="grid" label="Donaciones monetarias" value={moneyDonations.length} />
-          <SummaryCard detail="Registros en esta sesión" icon="box" label="Productos ofrecidos" value={products.length} />
+          <SummaryCard detail="Registros" icon="box" label="Productos ofrecidos" value={products.length} />
           <SummaryCard detail="Iniciativas diferentes" icon="heart" label="Campañas apoyadas" value={supportedCampaigns} />
         </div>
       </section>
@@ -389,6 +393,7 @@ export default function DonorDashboard() {
         </div>
         <div className="donor-dashboard__content">
           {activeView === "resumen" && <Overview favoriteIds={favoriteCampaignIds} moneyDonations={moneyDonations} onToggle={toggleFavoriteCampaign} products={productDonations} />}
+          {activeView === "dinero" && <CheckoutHistory />}
           {activeView === "dinero" && <MoneyDonationsView donations={moneyDonations} />}
           {activeView === "productos" && <ProductDonationsView donations={productDonations} />}
           {activeView === "favoritos" && <FavoritesView favoriteIds={favoriteCampaignIds} onToggle={toggleFavoriteCampaign} />}

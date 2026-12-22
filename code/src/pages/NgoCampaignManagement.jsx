@@ -43,7 +43,7 @@ function newProduct() {
 }
 
 function CampaignPreview({ campaign, organization }) {
-  const hasMoney = campaign.type === "Monetaria" || campaign.type === "Ambas"
+  const hasMoney = campaign.type === "Dinero" || campaign.type === "Ambas"
   const hasProducts = campaign.type === "Productos" || campaign.type === "Ambas"
   const goal = Number(campaign.goal) || 0
   const raised = Number(campaign.raised) || 0
@@ -92,7 +92,7 @@ function CampaignForm({ campaign, canSubmit, organization, onCancel, onSave, onS
   const [values, setValues] = useState(campaign)
   const [errors, setErrors] = useState({})
   const [message, setMessage] = useState("")
-  const hasMoney = values.type === "Monetaria" || values.type === "Ambas"
+  const hasMoney = values.type === "Dinero" || values.type === "Ambas"
   const hasProducts = values.type === "Productos" || values.type === "Ambas"
 
   const update = (event) => {
@@ -128,6 +128,9 @@ function CampaignForm({ campaign, canSubmit, organization, onCancel, onSave, onS
     if (!values.type) nextErrors.type = "Selecciona el tipo de donación."
     if (hasMoney && (!values.goal || Number(values.goal) <= 0)) nextErrors.goal = "El objetivo debe ser mayor que cero."
     if (hasProducts && values.products.length === 0) nextErrors.products = "Añade al menos un producto."
+    if (!values.location.trim()) nextErrors.location = "Indica la ubicación."
+    if (!values.startDate) nextErrors.startDate = "Indica la fecha de inicio."
+    if (!values.endDate) nextErrors.endDate = "Indica la fecha de cierre."
     if (values.startDate && values.endDate && values.endDate < values.startDate) nextErrors.endDate = "La fecha de cierre debe ser posterior al inicio."
     if (hasProducts) {
       values.products.forEach((product, index) => {
@@ -142,7 +145,7 @@ function CampaignForm({ campaign, canSubmit, organization, onCancel, onSave, onS
     return Object.keys(nextErrors).length === 0
   }
 
-  const persist = (status) => {
+  const persist = async (status) => {
     if (!validate()) return
     if (status === "Pendiente de revisión" && !canSubmit) {
       setMessage("La ONG debe ser verificada antes de enviar campañas a revisión.")
@@ -150,7 +153,6 @@ function CampaignForm({ campaign, canSubmit, organization, onCancel, onSave, onS
     }
     const saved = {
       ...values,
-      id: values.id || `campaign-${Date.now()}`,
       status,
       goal: hasMoney ? Number(values.goal) : 0,
       raised: Number(values.raised) || 0,
@@ -159,8 +161,9 @@ function CampaignForm({ campaign, canSubmit, organization, onCancel, onSave, onS
       organizationId: organization.id,
       organizationVerified: organization.verificationStatus === "Verificada",
     }
-    setValues(saved)
-    onSave(saved)
+    const result = await onSave(saved)
+    if (!result) return
+    setValues(result)
     onSuccess(status === "Borrador" ? "Borrador guardado correctamente." : status === "Pendiente de revisión" ? "Campaña enviada a revisión. La ONG no puede aprobarla." : "Cambios guardados correctamente.")
   }
 
@@ -176,10 +179,10 @@ function CampaignForm({ campaign, canSubmit, organization, onCancel, onSave, onS
               <div className="campaign-form__full"><Field error={errors.title} label="Título *" name="title" onChange={update} value={values.title} /></div>
               <div className="campaign-form__full"><Textarea error={errors.description} label="Descripción *" name="description" onChange={update} value={values.description} /></div>
               <Select error={errors.category} label="Categoría *" name="category" onChange={update} value={values.category}><option value="">Selecciona</option>{campaignCategories.map((item) => <option key={item}>{item}</option>)}</Select>
-              <Field label="Ubicación" name="location" onChange={update} value={values.location} />
-              <Select error={errors.type} label="Tipo de campaña *" name="type" onChange={update} value={values.type}><option value="">Selecciona</option><option>Monetaria</option><option>Productos</option><option>Ambas</option></Select>
+              <Field error={errors.location} label="Ubicación *" name="location" onChange={update} value={values.location} />
+              <Select error={errors.type} label="Tipo de campaña *" name="type" onChange={update} value={values.type}><option value="">Selecciona</option><option value="Dinero">Monetaria</option><option>Productos</option><option>Ambas</option></Select>
               <div className="campaign-image-field"><label>Imagen de campaña</label><input accept="image/*" onChange={loadImage} type="file" />{errors.image && <span>{errors.image}</span>}</div>
-              <Field label="Fecha de inicio" name="startDate" onChange={update} type="date" value={values.startDate} />
+              <Field error={errors.startDate} label="Fecha de inicio *" name="startDate" onChange={update} type="date" value={values.startDate} />
               <Field error={errors.endDate} label="Fecha de cierre" name="endDate" onChange={update} type="date" value={values.endDate} />
             </div>
           </fieldset>
@@ -193,7 +196,7 @@ function CampaignForm({ campaign, canSubmit, organization, onCancel, onSave, onS
           )}
           <div className="campaign-form__actions">
             <Button onClick={() => persist("Borrador")} variant="outline">Guardar borrador</Button>
-            {values.id && values.status === "Publicada" && <Button onClick={() => persist("Publicada")} variant="outline">Guardar cambios</Button>}
+            {values.id && values.status === "Publicada" && <Button onClick={() => persist("Pendiente de revisión")} variant="outline">Guardar y enviar a revisión</Button>}
             <Button disabled={!canSubmit} onClick={() => persist("Pendiente de revisión")}>Enviar a revisión</Button>
           </div>
           <p className="campaign-form__note">Enviar a revisión no publica ni aprueba la campaña. Solo un administrador podría cambiarla a “Publicada”.</p>
@@ -224,9 +227,10 @@ export default function NgoCampaignManagement({ campaigns, canPublish, organizat
     setMessage("")
   }
 
-  const save = (campaign) => {
-    onSave(campaign)
-    setSelected(campaign)
+  const save = async (campaign) => {
+    const result = await onSave(campaign)
+    if (result) setSelected(result)
+    return result
   }
 
   const success = (text) => {
@@ -261,9 +265,9 @@ export default function NgoCampaignManagement({ campaigns, canPublish, organizat
                   <h3>{campaign.title}</h3>
                   <p>{campaign.description}</p>
                   <div className="managed-campaign__dates"><span>Inicio: {campaign.startDate || "Sin definir"}</span><span>Cierre: {campaign.endDate || "Sin definir"}</span></div>
-                  {(campaign.type === "Monetaria" || campaign.type === "Ambas") ? <div className="managed-campaign__money"><div><span>Objetivo</span><strong>{formatPEN(goal)}</strong></div><div><span>Recaudado</span><strong>{formatPEN(Number(campaign.raised) || 0)}</strong></div></div> : <div className="managed-campaign__money"><div><span>Productos solicitados</span><strong>{campaign.products.length}</strong></div></div>}
+                  {(campaign.type === "Dinero" || campaign.type === "Ambas") ? <div className="managed-campaign__money"><div><span>Objetivo</span><strong>{formatPEN(goal)}</strong></div><div><span>Recaudado</span><strong>{formatPEN(Number(campaign.raised) || 0)}</strong></div></div> : <div className="managed-campaign__money"><div><span>Productos solicitados</span><strong>{campaign.products.length}</strong></div></div>}
                   <div className="managed-campaign__progress"><div><span style={{ width: `${progress}%` }} /></div><small>{campaign.type === "Productos" ? `${campaign.products.length} necesidades materiales` : `${progress}% recaudado`}</small></div>
-                  {pendingClose === campaign.id && <div className="campaign-close-confirm"><p>¿Cerrar esta campaña? Dejará de mostrarse públicamente.</p><Button onClick={() => { onClose(campaign.id); setPendingClose(null); setMessage("La campaña fue cerrada.") }} variant="outline">Confirmar cierre</Button><Button onClick={() => setPendingClose(null)} variant="ghost">Cancelar</Button></div>}
+                  {pendingClose === campaign.id && <div className="campaign-close-confirm"><p>¿Cerrar esta campaña? Dejará de mostrarse públicamente.</p><Button onClick={async () => { if (!await onClose(campaign.id)) return; setPendingClose(null); setMessage("La campaña fue cerrada.") }} variant="outline">Confirmar cierre</Button><Button onClick={() => setPendingClose(null)} variant="ghost">Cancelar</Button></div>}
                   <div className="managed-campaign__actions"><Button onClick={() => { setSelected(campaign); setMode("preview") }} variant="ghost">Vista previa</Button><Button onClick={() => openForm(campaign)} variant="outline">Editar</Button>{campaign.status !== "Cerrada" && <Button onClick={() => setPendingClose(campaign.id)} variant="ghost">Cerrar</Button>}</div>
                 </div>
               </Card>

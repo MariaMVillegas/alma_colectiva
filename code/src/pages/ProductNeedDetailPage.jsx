@@ -1,9 +1,9 @@
+import { useAuth } from "../auth/AuthContext"
 import { useEffect, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import { Footer, Header } from "../components/Layout"
 import ProductNeedCard from "../components/ProductNeedCard"
 import { Badge, Button, Card } from "../components/ui"
-import { productNeeds } from "../data/products"
 import "../products.css"
 
 function NeedIcon({ name }) {
@@ -18,6 +18,7 @@ function NeedIcon({ name }) {
 }
 
 export default function ProductNeedDetailPage() {
+  const { productNeeds } = useAuth()
   const { needId } = useParams()
   const navigate = useNavigate()
   const [notice, setNotice] = useState("")
