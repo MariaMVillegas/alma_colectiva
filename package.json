@@ -1,0 +1,11 @@
+{
+  "name": "alma-colectiva",
+  "private": true,
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "prebuild": "npx --yes pnpm@10.34.3 --dir code install --frozen-lockfile --prod=false",
+    "build": "npx --yes pnpm@10.34.3 --dir code run build"
+  }
+}
