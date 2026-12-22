@@ -176,13 +176,14 @@ export function createMysqlStore(options = {}) {
   const ready = (async () => {
     const connection = await pool.getConnection();
     try {
-      await connection.query('START TRANSACTION READ ONLY');
-      const [rows] = await connection.execute(selectState);
-      db = rows.length ? parseData(rows[0].state_data) : await loadRelationalTables(connection);
-      await connection.commit();
-    } catch (error) {
-      await connection.rollback();
-      throw error;
+      // TiDB y XAMPP comparten la misma transacción de arranque. Solo se ejecutan SELECT.
+      await connection.beginTransaction();
+      try {
+        const [rows] = await connection.execute(selectState);
+        db = rows.length ? parseData(rows[0].state_data) : await loadRelationalTables(connection);
+      } finally {
+        await connection.rollback();
+      }
     } finally {
       connection.release();
     }
